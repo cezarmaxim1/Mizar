@@ -42,24 +42,60 @@ public partial class MainForm
         var fin = cw.GetDevToolsProtocolEventReceiver("Network.loadingFinished");
         var fail = cw.GetDevToolsProtocolEventReceiver("Network.loadingFailed");
         tab.Receivers.AddRange(new object[] { sent, fin, fail });
+        // With PageAdBlock the Network domain is on in every tab, so requests are tracked all the time:
+        // an upload started while the tab was in front still counts once it goes to the background.
+        bool Watching() => tab.NetWatch || PageAdBlock;
         sent.DevToolsProtocolEventReceived += (_, e) =>
         {
-            if (!tab.NetWatch) return;
+            if (!Watching()) return;
             try
             {
                 using var d = JsonDocument.Parse(e.ParameterObjectAsJson);
                 var r = d.RootElement;
                 var type = r.TryGetProperty("type", out var t) ? t.GetString() : null;
                 if (type is "WebSocket" or "EventSource") return;
-                var url = r.GetProperty("request").GetProperty("url").GetString();
+                var req = r.GetProperty("request");
+                var url = req.GetProperty("url").GetString();
                 if (url == null || !(url.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
                                      url.StartsWith("https://", StringComparison.OrdinalIgnoreCase))) return;
-                if (r.GetProperty("requestId").GetString() is { } id) tab.InFlight[id] = DateTime.UtcNow;
+                if (r.GetProperty("requestId").GetString() is not { } id) return;
+                tab.InFlight[id] = DateTime.UtcNow;
+                if (IsUpload(req)) { tab.Uploads[id] = DateTime.UtcNow; tab.LastUpload = DateTime.UtcNow; }
             }
             catch { }
         };
-        fin.DevToolsProtocolEventReceived += (_, e) => { if (tab.NetWatch && tab.InFlight.Count > 0 && Id(e) is { } id) tab.InFlight.Remove(id); };
-        fail.DevToolsProtocolEventReceived += (_, e) => { if (tab.NetWatch && tab.InFlight.Count > 0 && Id(e) is { } id) tab.InFlight.Remove(id); };
+        void Done(CoreWebView2DevToolsProtocolEventReceivedEventArgs e)
+        {
+            if (!Watching() || (tab.InFlight.Count == 0 && tab.Uploads.Count == 0) || Id(e) is not { } id) return;
+            tab.InFlight.Remove(id);
+            if (tab.Uploads.Remove(id)) tab.LastUpload = DateTime.UtcNow;
+        }
+        fin.DevToolsProtocolEventReceived += (_, e) => Done(e);
+        fail.DevToolsProtocolEventReceived += (_, e) => Done(e);
+    }
+
+    /// <summary>
+    /// A request that sends a file: POST/PUT/PATCH with a body that is a form upload, raw bytes or
+    /// media, or Google's resumable upload protocol (Photos, Drive). Ordinary form posts and API
+    /// calls (JSON, url-encoded) don't count, so chatty pages like Gmail can still go to sleep.
+    /// </summary>
+    static bool IsUpload(JsonElement req)
+    {
+        var method = req.TryGetProperty("method", out var m) ? m.GetString() : null;
+        if (method is not ("POST" or "PUT" or "PATCH")) return false;
+        if (!req.TryGetProperty("headers", out var headers) || headers.ValueKind != JsonValueKind.Object) return false;
+        foreach (var h in headers.EnumerateObject())
+        {
+            if (h.Name.StartsWith("x-goog-upload", StringComparison.OrdinalIgnoreCase)) return true;
+            if (!h.Name.Equals("content-type", StringComparison.OrdinalIgnoreCase)) continue;
+            var ct = h.Value.GetString() ?? "";
+            if (ct.StartsWith("multipart/form-data", StringComparison.OrdinalIgnoreCase) ||
+                ct.StartsWith("application/octet-stream", StringComparison.OrdinalIgnoreCase) ||
+                ct.StartsWith("image/", StringComparison.OrdinalIgnoreCase) ||
+                ct.StartsWith("video/", StringComparison.OrdinalIgnoreCase) ||
+                ct.StartsWith("audio/", StringComparison.OrdinalIgnoreCase)) return true;
+        }
+        return false;
     }
 
     async Task SetNetWatch(BrowserTab tab, bool on)
@@ -67,7 +103,7 @@ public partial class MainForm
         var cw = tab.Core;
         if (cw == null || tab.NetWatch == on || (on && !BackgroundNetWatch)) return;
         tab.NetWatch = on;
-        tab.InFlight.Clear();
+        if (!PageAdBlock) tab.InFlight.Clear(); // with PageAdBlock tracking never stops, so the list stays right
         try
         {
             // with PageAdBlock the domain stays on in every tab (the block list needs it)

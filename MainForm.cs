@@ -76,6 +76,8 @@ public partial class MainForm : Form
     RoundButton btnBack = null!, btnFwd = null!, btnReload = null!, btnHome = null!, btnStar = null!, btnMenu = null!;
     readonly System.Windows.Forms.Timer sleepTimer = new() { Interval = 60_000 };
     static readonly TimeSpan SleepAfter = TimeSpan.FromMinutes(5);
+    /// <summary>A tab that sent a file is not put to sleep for this long after (see SleepInactiveTabs).</summary>
+    static readonly TimeSpan UploadGrace = TimeSpan.FromMinutes(3);
     readonly BookmarkBar bar = new();
     readonly Panel content = new();
     readonly ContextMenuStrip menu = new();
@@ -542,6 +544,11 @@ public partial class MainForm : Form
             foreach (var kv in t.InFlight.Where(kv => (now - kv.Value).TotalSeconds > 60).ToList())
                 t.InFlight.Remove(kv.Key);
             if (t.InFlight.Count > 0) continue;
+            // a tab sending files (Google Photos backup, Drive) stays awake while a file is going up and
+            // for a few minutes after, so a batch isn't frozen in the short gap between two files
+            foreach (var kv in t.Uploads.Where(kv => (now - kv.Value).TotalMinutes > 30).ToList())
+                t.Uploads.Remove(kv.Key);
+            if (t.Uploads.Count > 0 || now - t.LastUpload < UploadGrace) continue;
             try { if (await cw.TrySuspendAsync()) DiagLog.Write("sleep " + DiagHost(t.Url)); } catch { }
         }
     }
@@ -2086,6 +2093,33 @@ public partial class MainForm : Form
             await SleepInactiveTabs();
             bool sleptWhenIdle = core.IsSuspended;
             keys += $"sleepguard: watch={first.NetWatch} inflight={inflight} sleptWhileBusy={sleptWhileBusy} | after: inflight={after} sleptWhenIdle={sleptWhenIdle} title='{first.Title}'\n";
+            Activate(first);
+        }
+        if (startArgs.Contains("--uploadguard") && active != null)
+        {
+            // needs a local server whose POST /slow answers after ~10 s; the upload starts in the front tab
+            var first = active;
+            var core = first.Core!;
+            await core.ExecuteScriptAsync("(() => { window.upState = 'sending'; const x = new XMLHttpRequest(); x.open('POST', '/slow'); " +
+                "x.setRequestHeader('Content-Type', 'video/mp4'); x.onload = () => window.upState = 'done ' + x.status; x.onerror = () => window.upState = 'error'; " +
+                "x.send(new Blob([new Uint8Array(5 * 1048576)])); })()");
+            await Task.Delay(1500);
+            await NewTabFocused();               // the uploading tab goes to the background
+            await Task.Delay(1500);
+            first.LastActive = DateTime.Now - SleepAfter - TimeSpan.FromMinutes(1);
+            for (int i = 0; i < 3; i++) { await SleepInactiveTabs(); await Task.Delay(500); } // turns NetWatch on, then checks
+            bool sleptWhileSending = core.IsSuspended;
+            int uploads = first.Uploads.Count;
+            await Task.Delay(13000);             // the upload finishes
+            first.InFlight.Clear();
+            await SleepInactiveTabs();
+            bool sleptInGrace = core.IsSuspended;
+            first.LastUpload = DateTime.UtcNow - UploadGrace - TimeSpan.FromSeconds(5);
+            await SleepInactiveTabs();
+            bool sleptAfterGrace = core.IsSuspended;
+            if (sleptAfterGrace) { try { core.Resume(); } catch { } }
+            var state = await core.ExecuteScriptAsync("window.upState");
+            keys += $"uploadguard: uploadsTracked={uploads} sleptWhileSending={sleptWhileSending} sleptInGrace={sleptInGrace} sleptAfterGrace={sleptAfterGrace} upload={state}\n";
             Activate(first);
         }
         if (startArgs.Contains("--sleeptest"))

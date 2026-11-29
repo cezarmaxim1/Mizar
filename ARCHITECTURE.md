@@ -57,6 +57,7 @@ Rules, commands and traps are in `AGENTS.md`. Open problems are in `STATUS.md`.
 
 - **WebView2 + WinForms instead of a Chromium fork or WPF:** the engine already ships with Windows 11, so Mizar itself stays small. Measured on 2026-11-13: about 400 MB of WebView2 plus about 65 MB for `Mizar.exe`, versus about 2.4 GB for Opera.
 - **Lazy restored tabs:** no page process until a tab is shown. Verified: 3 restored tabs, 1 page process.
+- **Sleeping never interrupts an upload:** with `PageAdBlock` the Network domain is on in every tab, so requests are tracked all the time, not only after a tab goes to the background. A file upload (POST/PUT/PATCH with `x-goog-upload-*`, multipart, octet-stream or media body: `IsUpload`) goes in `BrowserTab.Uploads` with no 60 s expiry (30 min cap), and the tab stays awake for `UploadGrace` (3 min) after each one, to cover the gap between files in a Google Photos backup. Verified 2026-11-29 with `--uploadguard`.
 - **Sleeping never interrupts a request:** all tabs share one HTTP/2 connection per server group, and a frozen tab that stops reading could stall it for everyone. `InFlight` ignores WebSocket, EventSource and non-HTTP requests, and expires entries after 60 s.
 - **Own blocker instead of Edge tracking prevention:** `EnableTrackingPrevention=false`. It was turned off during the Gmail experiment and stayed off, since Mizar blocks trackers itself.
 - **Engine flags** (`EngineOptions`):
