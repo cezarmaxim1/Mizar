@@ -549,8 +549,49 @@ public partial class MainForm : Form
             foreach (var kv in t.Uploads.Where(kv => (now - kv.Value).TotalMinutes > 30).ToList())
                 t.Uploads.Remove(kv.Key);
             if (t.Uploads.Count > 0 || now - t.LastUpload < UploadGrace) continue;
+            // a page still working (making a PDF, converting a video in the page or in its workers)
+            // stays awake; an idle page uses almost no CPU and goes to sleep as before
+            if (await PageBusy(t, cw)) continue;
             try { if (await cw.TrySuspendAsync()) DiagLog.Write("sleep " + DiagHost(t.Url)); } catch { }
         }
+    }
+
+    /// <summary>Share of one CPU core above which a background page counts as working.</summary>
+    const double BusyCpuShare = 0.10;
+
+    /// <summary>
+    /// True if the tab's page process used more than <see cref="BusyCpuShare"/> of a core since the
+    /// last check (about a minute, the sleep timer). The page's renderer processes are found through
+    /// the engine's process list (main frame showing this tab's address); their dedicated workers run
+    /// in the same process, so in-page conversions done by workers count too. The first check only
+    /// takes a baseline and counts as busy, so a tab sleeps at the earliest one tick later.
+    /// </summary>
+    async Task<bool> PageBusy(BrowserTab t, CoreWebView2 cw)
+    {
+        try
+        {
+            var infos = await cw.Environment.GetProcessExtendedInfosAsync();
+            var pids = infos
+                .Where(i => i.ProcessInfo.Kind == CoreWebView2ProcessKind.Renderer &&
+                            i.AssociatedFrameInfos.Any(f => f.FrameKind == CoreWebView2FrameKind.MainFrame && f.Source == cw.Source))
+                .Select(i => i.ProcessInfo.ProcessId).Distinct().OrderBy(p => p).ToList();
+            if (pids.Count == 0) return false; // can't tell: behave as before
+            var cpu = TimeSpan.Zero;
+            foreach (var pid in pids)
+                using (var p = Process.GetProcessById(pid)) cpu += p.TotalProcessorTime;
+            var key = string.Join(",", pids);
+            var nowCpu = DateTime.UtcNow;
+            bool busy;
+            if (t.LastCpu is not { } last || t.LastCpuPids != key) busy = true; // baseline
+            else
+            {
+                var elapsed = (nowCpu - t.LastCpuAt).TotalSeconds;
+                busy = elapsed <= 0 || (cpu - last).TotalSeconds / elapsed > BusyCpuShare;
+            }
+            t.LastCpu = cpu; t.LastCpuAt = nowCpu; t.LastCpuPids = key;
+            return busy;
+        }
+        catch (Exception ex) { ErrorLog.Write("PageBusy", ex); return false; }
     }
 
     void BuildNav()
@@ -2090,7 +2131,8 @@ public partial class MainForm : Form
             bool sleptWhileBusy = core.IsSuspended;
             await Task.Delay(14000);             // the request finishes
             int after = first.InFlight.Count;
-            await SleepInactiveTabs();
+            // the busy-page guard takes a CPU baseline first, so allow a few checks
+            for (int i = 0; i < 3 && !core.IsSuspended; i++) { await SleepInactiveTabs(); await Task.Delay(3000); }
             bool sleptWhenIdle = core.IsSuspended;
             keys += $"sleepguard: watch={first.NetWatch} inflight={inflight} sleptWhileBusy={sleptWhileBusy} | after: inflight={after} sleptWhenIdle={sleptWhenIdle} title='{first.Title}'\n";
             Activate(first);
@@ -2115,11 +2157,30 @@ public partial class MainForm : Form
             await SleepInactiveTabs();
             bool sleptInGrace = core.IsSuspended;
             first.LastUpload = DateTime.UtcNow - UploadGrace - TimeSpan.FromSeconds(5);
-            await SleepInactiveTabs();
+            for (int i = 0; i < 3 && !core.IsSuspended; i++) { await SleepInactiveTabs(); await Task.Delay(3000); } // CPU baseline first
             bool sleptAfterGrace = core.IsSuspended;
             if (sleptAfterGrace) { try { core.Resume(); } catch { } }
             var state = await core.ExecuteScriptAsync("window.upState");
             keys += $"uploadguard: uploadsTracked={uploads} sleptWhileSending={sleptWhileSending} sleptInGrace={sleptInGrace} sleptAfterGrace={sleptAfterGrace} upload={state}\n";
+            Activate(first);
+        }
+        if (startArgs.Contains("--busyguard") && active != null)
+        {
+            // a background page burning CPU (like an in-page conversion) must not sleep; once idle, it may
+            var first = active;
+            var core = first.Core!;
+            await core.ExecuteScriptAsync("window.mzBusy = setInterval(() => { const e = performance.now() + 300; while (performance.now() < e); }, 500)");
+            await NewTabFocused();
+            await Task.Delay(1500);
+            first.LastActive = DateTime.Now - SleepAfter - TimeSpan.FromMinutes(1);
+            first.InFlight.Clear();
+            for (int i = 0; i < 4; i++) { await SleepInactiveTabs(); await Task.Delay(3000); first.InFlight.Clear(); }
+            bool sleptWhileBusy = core.IsSuspended;
+            await core.ExecuteScriptAsync("clearInterval(window.mzBusy)");
+            await Task.Delay(3000);
+            for (int i = 0; i < 3 && !core.IsSuspended; i++) { first.InFlight.Clear(); await SleepInactiveTabs(); await Task.Delay(3000); }
+            bool sleptWhenIdle = core.IsSuspended;
+            keys += $"busyguard: pids={first.LastCpuPids} sleptWhileBusy={sleptWhileBusy} sleptWhenIdle={sleptWhenIdle}\n";
             Activate(first);
         }
         if (startArgs.Contains("--sleeptest"))

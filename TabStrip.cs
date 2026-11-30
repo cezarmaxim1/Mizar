@@ -16,7 +16,7 @@ public class BrowserTab
     {
         var old = View;
         View = new() { Dock = DockStyle.Fill, Visible = false };
-        InFlight.Clear(); Uploads.Clear(); NetWatch = false; Receivers.Clear(); Crashes.Clear();
+        InFlight.Clear(); Uploads.Clear(); LastCpu = null; NetWatch = false; Receivers.Clear(); Crashes.Clear();
         CertError = false; ZoomHost = null; ExpectedZoom = 1.0; SlowLogged = false;
         return old;
     }
@@ -33,6 +33,10 @@ public class BrowserTab
     public Dictionary<string, DateTime> Uploads { get; } = new();
     /// <summary>When the tab last started or finished an upload (the gap between two files in a batch).</summary>
     public DateTime LastUpload { get; set; }
+    /// <summary>CPU time of the tab's page processes at the last sleep check (busy-page guard).</summary>
+    public TimeSpan? LastCpu { get; set; }
+    public DateTime LastCpuAt { get; set; }
+    public string LastCpuPids { get; set; } = "";
     /// <summary>When the current navigation started (diag.log "slow load" line; logging only).</summary>
     public DateTime LoadStarted { get; set; }
     public bool SlowLogged { get; set; }

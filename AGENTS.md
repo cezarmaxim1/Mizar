@@ -46,6 +46,7 @@ For modules, data flow and design decisions, read `ARCHITECTURE.md`. For what's 
     | `--netlog` | failed requests |
     | `--sleeptest` | suspend/resume; `MIZAR_SLEEP_SECONDS`, default 15 |
     | `--sleepguard` | busy tab not suspended |
+    | `--busyguard` | a background page burning ~60% CPU must not sleep; after it stops, it must |
     | `--uploadguard` | needs a local server whose `POST /slow` answers after ~10 s (page must not declare globals `x`); an upload started in front, then backgrounded: not suspended while sending nor during `UploadGrace`, suspended after |
     | `--flushtest` | socket flush |
     | `--updatetest` | update check and staging; `MIZAR_UPDATE_URL` points it at a fake API |
