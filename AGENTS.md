@@ -59,6 +59,7 @@ For modules, data flow and design decisions, read `ARCHITECTURE.md`. For what's 
     | `--exttest` / `--admarkers` | loads the unpacked extension in `MIZAR_EXT_DIR` (extensions on only in this test), reloads, samples YouTube ad markers for 30 s; `--admarkers` samples without it |
     | `--ytupdate` | builds the YouTube script now (`YouTubeBlock`: downloads uBO + lists), adds it, reloads, samples YouTube ad markers. Use a video URL |
     | `--privatetest` | opens a private window, sets a cookie on httpbin.org: must be in the private profile only, not in history, and gone after closing and reopening a private window |
+    | `--fullscreentest [--normalfirst\|--maxfirst]` | page full screen through CDP (`requestFullscreen`, user gesture); the window must cover the monitor; captures the screen (shows on the owner's screen, saves `<outfile>.corners.png`): the outermost pixel ring must match 4 px in (a frame line made it lighter); after exit, state and bounds must equal those before. Use a page without ads: YouTube ads leave and re-enter full screen by themselves |
     | `--focustest` | switch tabs and back; reports the page's focused element. Can't reproduce the focus-ring bug: the test window never becomes the foreground window |
 
   - These need a local page served with `python -m http.server`:
@@ -123,6 +124,7 @@ For modules, data flow and design decisions, read `ARCHITECTURE.md`. For what's 
   - Title-bar hit testing returns `HTTRANSPARENT` at **both** `TabStrip` and `HitTestPanel` (`PassThrough`). Break either and drag and top-edge resize stop working.
   - Maximized `WM_NCCALCSIZE` uses the work area of the monitor from the **proposed** rect; display changes trigger `RecalcFrame`. Otherwise the client area lands on the other monitor and every click is lost.
 - **No `SendKeys` from outside the app:** keys land in other windows. Use CDP `Input.dispatchKeyEvent`.
+- **Full screen:** never a maximized borderless window: Windows 11 still drew its thin border line and rounded corners. `SetFullscreen` sets the bounds to the monitor and turns the frame off (`Native.SetFrameless`: `DWMWA_BORDER_COLOR` = none, `DWMWCP_DONOTROUND`), and puts both back on exit.
 - **Captures:**
   - Screenshots of hidden tabs never finish; every capture has a 5 s timeout.
   - For window screenshots from outside: call `SetProcessDPIAware`, then `PrintWindow(h, hdc, 2)`. Without DPI awareness the capture is cropped.

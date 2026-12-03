@@ -527,4 +527,26 @@ static class Native
         int pref = 2; // DWMWCP_ROUND
         try { DwmSetWindowAttribute(h, 33, ref pref, sizeof(int)); } catch { }
     }
+
+    const int DWMWA_WINDOW_CORNER_PREFERENCE = 33, DWMWA_BORDER_COLOR = 34;
+    const int DWMWCP_DONOTROUND = 1;
+    const uint DWMWA_COLOR_DEFAULT = 0xFFFFFFFF, DWMWA_COLOR_NONE = 0xFFFFFFFE;
+
+    /// <summary>
+    /// Full screen: no Windows 11 frame at all (the thin border line and the rounded corners).
+    /// Off: the border goes back to the system default and the corners to rounded, as at start.
+    /// </summary>
+    public static void SetFrameless(IntPtr h, bool frameless)
+    {
+        int border = unchecked((int)(frameless ? DWMWA_COLOR_NONE : DWMWA_COLOR_DEFAULT));
+        try { DwmSetWindowAttribute(h, DWMWA_BORDER_COLOR, ref border, sizeof(int)); } catch { }
+        if (frameless)
+        {
+            int pref = DWMWCP_DONOTROUND;
+            try { DwmSetWindowAttribute(h, DWMWA_WINDOW_CORNER_PREFERENCE, ref pref, sizeof(int)); } catch { }
+        }
+        else RoundCorners(h);
+    }
+
+    [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr h, int attr, out int value, int size);
 }

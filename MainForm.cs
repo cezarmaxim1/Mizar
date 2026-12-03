@@ -2164,6 +2164,51 @@ public partial class MainForm : Form
             keys += $"uploadguard: uploadsTracked={uploads} sleptWhileSending={sleptWhileSending} sleptInGrace={sleptInGrace} sleptAfterGrace={sleptAfterGrace} upload={state}\n";
             Activate(first);
         }
+        if (startArgs.Contains("--fullscreentest"))
+        {
+            // page full screen (like YouTube's button) must cover the monitor with no Windows frame line,
+            // and leaving it must give back the same window; --maxfirst starts from a maximized window
+            if (startArgs.Contains("--maxfirst")) { WindowState = FormWindowState.Maximized; await Task.Delay(1000); }
+            if (startArgs.Contains("--normalfirst")) { WindowState = FormWindowState.Normal; Bounds = new Rectangle(S(100), S(80), S(900), S(600)); await Task.Delay(1000); }
+            Activate(); BringToFront();
+            string State() => $"state={WindowState} bounds={Bounds} border={FormBorderStyle} bars={tabStrip.Visible}/{nav.Visible}";
+            var before = State();
+            async Task<string> Eval(string js) => await cw.CallDevToolsProtocolMethodAsync("Runtime.evaluate",
+                System.Text.Json.JsonSerializer.Serialize(new { expression = js, userGesture = true, awaitPromise = true }));
+            var req = await Eval("(document.querySelector('#movie_player') || document.documentElement).requestFullscreen().then(() => 'ok', e => String(e))");
+            keys += $"fullscreen: request -> {req}\n";
+            await Task.Delay(2500);
+            keys += $"fullscreen: events {fullscreenLog} page={await cw.ExecuteScriptAsync("String(!!document.fullscreenElement)")}\n";
+            await Task.Delay(2500);
+            var mon = Screen.FromHandle(Handle).Bounds;
+            int corner = -1;
+            try { Native.DwmGetWindowAttribute(Handle, 33, out corner, sizeof(int)); } catch { }
+            keys += $"fullscreen: on={fullscreen} {State()} monitor={mon} coversMonitor={Bounds == mon} cornerPref={corner}\n";
+            // the screen as DWM composes it: a frame line would show as light pixels on the outermost ring
+            using (var shot = new Bitmap(mon.Width, mon.Height))
+            {
+                using (var g = Graphics.FromImage(shot)) g.CopyFromScreen(mon.Location, Point.Empty, mon.Size);
+                int Light(int x, int y) { var c = shot.GetPixel(x, y); return Math.Max(c.R, Math.Max(c.G, c.B)); }
+                int edgeTop = 0, innerTop = 0, edgeLeft = 0, innerLeft = 0;
+                for (int x = 40; x < mon.Width - 40; x += 4) { edgeTop = Math.Max(edgeTop, Light(x, 0)); innerTop = Math.Max(innerTop, Light(x, 4)); }
+                for (int y = 40; y < 120; y++) { edgeLeft = Math.Max(edgeLeft, Light(0, y)); innerLeft = Math.Max(innerLeft, Light(4, y)); }
+                keys += $"fullscreen: top row max={edgeTop} (4 px in: {innerTop}) left column max={edgeLeft} (4 px in: {innerLeft}) corner pixel={Light(0, 0)}\n";
+                using var corners = new Bitmap(240, 120);
+                using (var g = Graphics.FromImage(corners))
+                {
+                    g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.NearestNeighbor;
+                    g.DrawImage(shot, new Rectangle(0, 0, 120, 120), new Rectangle(0, 0, 30, 30), GraphicsUnit.Pixel);
+                    g.DrawImage(shot, new Rectangle(120, 0, 120, 120), new Rectangle(mon.Width - 30, 0, 30, 30), GraphicsUnit.Pixel);
+                }
+                corners.Save(outFile + ".corners.png");
+                using var small = new Bitmap(shot, mon.Width / 3, mon.Height / 3);
+                small.Save(outFile + ".fullscreen.png");
+            }
+            await Eval("document.exitFullscreen().then(() => 'ok', e => String(e))");
+            await Task.Delay(2500);
+            var after = State();
+            keys += $"fullscreen: before {before}\nfullscreen: after  {after} same={before == after} on={fullscreen}\n";
+        }
         if (startArgs.Contains("--busyguard") && active != null)
         {
             // a background page burning CPU (like an in-page conversion) must not sleep; once idle, it may
@@ -2892,27 +2937,37 @@ public partial class MainForm : Form
 
     void SetFullscreen(bool on)
     {
+        if (IsSelfTest) fullscreenLog += $"{DateTime.Now:mm:ss.fff} Set({on}) state={WindowState}; ";
         if (on == fullscreen) return;
         fullscreen = on;
         SuspendLayout();
         if (on)
         {
+            // Not maximized: a maximized borderless window still got Windows 11's thin border line and
+            // rounded corners. The window covers exactly the monitor it is on, with the frame turned off.
             prevState = WindowState;
+            prevBounds = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
+            var monitor = Screen.FromHandle(Handle).Bounds; // before un-maximizing, which may move it
             tabStrip.Visible = nav.Visible = bar.Visible = false;
             FormBorderStyle = FormBorderStyle.None;
-            if (WindowState == FormWindowState.Maximized) WindowState = FormWindowState.Normal;
-            WindowState = FormWindowState.Maximized;
+            if (WindowState != FormWindowState.Normal) WindowState = FormWindowState.Normal;
+            Native.SetFrameless(Handle, true);
+            Bounds = monitor;
         }
         else
         {
+            Native.SetFrameless(Handle, false);
             FormBorderStyle = FormBorderStyle.Sizable;
-            WindowState = FormWindowState.Normal;
-            WindowState = prevState;
+            Bounds = prevBounds;
+            if (prevState == FormWindowState.Maximized) WindowState = FormWindowState.Maximized;
             tabStrip.Visible = nav.Visible = true;
             bar.Visible = settings.ShowBookmarksBar;
         }
         ResumeLayout();
     }
+
+    Rectangle prevBounds;
+    string fullscreenLog = "";
 
     void RestoreWindow()
     {
