@@ -116,6 +116,17 @@ On 2026-11-16 17:19 (manual repair) and on 2026-11-17 08:52 (automatic heal), th
 
 ## Known bugs and loose ends
 
+- **Drive sync disconnected by itself** (found 2026-12-04): `settings.json` had no `DriveTokenEnc`.
+  Cause: the OAuth app (project `avian-serenity-365313`) was in **Testing**, where Google expires refresh
+  tokens after 7 days; `EnsureAccessTokenAsync` then gets `invalid_grant` and calls `Disconnect` without
+  logging anything. The owner published the app (**In production**, 2026-12-04; privacy policy in
+  `PRIVACY.md`, logo left empty so no verification is needed). Connections made before that still expire:
+  reconnect each device once.
+  - Open: log the `invalid_grant` disconnect, and tell the owner in the UI.
+  - Open: on a first sync, `SyncAsync` stamps `UpdatedAt = now` when it is 0, so a never-edited empty list
+    would beat Drive's copy. Mizar for Android had the same flaw and lost nothing only by luck; fixed there
+    in 0.1.2 (a never-edited list lets Drive win).
+
 - **Third-party cookie blocking stays OFF for the owner** (owner, 2026-11-26): with it on, Google signed them out almost daily. `diag.log` start lines show `3pcBlock=False`. The setting defaults to on for new installs.
 
 - **Focus ring on the page's first link after switching tabs** (2026-11-20, e.g. "Skip to main content" on Reddit). Cause, read from the WinForms WebView2 IL: `Select(directed: true)` stores `MoveFocus(Next)`, and hiding the focused old WebView made WinForms select the next control that way. `Activate` now focuses the new tab before hiding the old one. Not reproducible in a self-test (no foreground window); awaits the owner's check.
