@@ -2842,6 +2842,7 @@ public partial class MainForm : Form
         driveUploadTimer.Stop();
         try { await DriveSync.UploadAsync(bookmarks, settings); }
         catch (Exception ex) { ErrorLog.Write("DriveUpload", ex); }
+        NotifyDriveExpired();
     }
 
     async Task SyncBookmarksAsync(bool silent)
@@ -2859,7 +2860,9 @@ public partial class MainForm : Form
                     _ = PrefetchFavicons();
                 });
             });
-            if (!silent)
+            DiagLog.Write($"drive sync {res}");
+            if (silent) NotifyDriveExpired();
+            else
             {
                 var msg = res switch
                 {
@@ -2876,6 +2879,19 @@ public partial class MainForm : Form
             ErrorLog.Write("DriveSync", ex);
             if (!silent) MessageBox.Show(this, "Eroare la sincronizarea Google Drive:\n" + ex.Message, "Mizar", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
+    }
+
+    bool driveExpiredShown;
+
+    /// <summary>Once per run: say that Drive sync stopped because Google refused the saved sign-in.</summary>
+    void NotifyDriveExpired()
+    {
+        if (driveExpiredShown || !settings.DriveExpired || IsSelfTest || IsDisposed) return;
+        driveExpiredShown = true;
+        MessageBox.Show(this,
+            "Conexiunea la Google Drive a expirat, așa că bookmark-urile nu se mai sincronizează.\n\n" +
+            "Reconectează-te din Setări → Google Drive. Bookmark-urile de pe acest calculator sunt neatinse.",
+            "Mizar", MessageBoxButtons.OK, MessageBoxIcon.Information);
     }
 
     async Task ConnectDriveAsync()

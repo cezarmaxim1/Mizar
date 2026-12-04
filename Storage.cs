@@ -59,6 +59,8 @@ public class Settings
     public string? DriveEmail { get; set; }
     public string? DriveFileId { get; set; }
     public long DriveLastSyncUtc { get; set; }
+    /// <summary>Google refused the saved sign-in (invalid_grant) and Mizar disconnected: tell the owner.</summary>
+    public bool DriveExpired { get; set; }
 
     // Self-update from GitHub Releases (see Updater.cs)
     public bool AutoUpdate { get; set; } = true;

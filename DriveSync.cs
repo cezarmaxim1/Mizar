@@ -104,8 +104,15 @@ static class DriveSync
         s.Save();
     }
 
-    public static void Disconnect(Settings s)
+    public static void Disconnect(Settings s) => Disconnect(s, expired: false);
+
+    /// <summary>
+    /// [expired]: Google refused the refresh token (invalid_grant), e.g. a token issued while the OAuth
+    /// app was in "Testing" (7-day lifetime). Recorded so the UI can say so instead of going quiet.
+    /// </summary>
+    static void Disconnect(Settings s, bool expired)
     {
+        s.DriveExpired = expired;
         s.DriveTokenEnc = null;
         s.DriveEmail = null;
         s.DriveFileId = null;
@@ -212,6 +219,7 @@ static class DriveSync
         if (string.IsNullOrEmpty(refresh))
             throw new InvalidOperationException("Google nu a returnat refresh_token. Încearcă din nou.");
 
+        s.DriveExpired = false;
         SaveTokens(s, new TokenPayload
         {
             AccessToken = access,
@@ -247,7 +255,11 @@ static class DriveSync
         if (!res.IsSuccessStatusCode)
         {
             if (body.Contains("invalid_grant", StringComparison.OrdinalIgnoreCase))
-                Disconnect(s);
+            {
+                DiagLog.Write("drive token refused (invalid_grant): disconnected");
+                Disconnect(s, expired: true);
+            }
+            else DiagLog.Write($"drive token refresh failed: {(int)res.StatusCode}");
             return null;
         }
         using var doc = JsonDocument.Parse(body);
@@ -364,7 +376,10 @@ static class DriveSync
             if (!string.IsNullOrWhiteSpace(remoteJson))
                 try { remote = JsonSerializer.Deserialize<BookmarkStore>(remoteJson); } catch { }
 
-            if (remote != null && remote.UpdatedAt > local.UpdatedAt)
+            // A list never edited here (UpdatedAt 0, e.g. a fresh install) must not replace Drive's copy:
+            // stamping it "now" made an empty list look newer (Mizar for Android, 2026-12-04).
+            bool neverEdited = local.UpdatedAt == 0;
+            if (remote != null && (neverEdited || remote.UpdatedAt > local.UpdatedAt))
             {
                 onDownloaded?.Invoke(remote);
                 s.DriveLastSyncUtc = DateTimeOffset.UtcNow.ToUnixTimeSeconds();

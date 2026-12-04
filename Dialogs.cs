@@ -187,7 +187,9 @@ public class SettingsForm : Form
             bool on = DriveSync.IsConnected(s);
             btnDriveConn.Text = on ? "Deconectează" : "Conectează Google Drive...";
             btnDriveSync.Enabled = on;
-            if (!on) driveStatus.Text = "Sincronizare Google Drive: neconectat (0 RAM în fundal).";
+            if (!on) driveStatus.Text = s.DriveExpired
+                ? "Sincronizare Google Drive: conexiunea a expirat. Apasă „Conectează” din nou."
+                : "Sincronizare Google Drive: neconectat (0 RAM în fundal).";
             else
             {
                 var who = string.IsNullOrWhiteSpace(s.DriveEmail) ? "conectat" : s.DriveEmail;

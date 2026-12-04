@@ -122,10 +122,11 @@ On 2026-11-16 17:19 (manual repair) and on 2026-11-17 08:52 (automatic heal), th
   logging anything. The owner published the app (**In production**, 2026-12-04; privacy policy in
   `PRIVACY.md`, logo left empty so no verification is needed). Connections made before that still expire:
   reconnect each device once.
-  - Open: log the `invalid_grant` disconnect, and tell the owner in the UI.
-  - Open: on a first sync, `SyncAsync` stamps `UpdatedAt = now` when it is 0, so a never-edited empty list
-    would beat Drive's copy. Mizar for Android had the same flaw and lost nothing only by luck; fixed there
-    in 0.1.2 (a never-edited list lets Drive win).
+  - Fixed 2026-12-04: the `invalid_grant` disconnect is logged in `diag.log` (`drive token refused`), sets
+    `DriveExpired`, shows a message once per run and the Settings line says the connection expired.
+    Every sync logs `drive sync <result>`. Settings text verified with `--settingstest`.
+  - Fixed 2026-12-04: a never-edited local list (`UpdatedAt` 0) lets Drive's copy win on sync, instead of
+    being stamped "now" and uploaded over it (Mizar for Android had the same flaw; fixed there in 0.1.2).
 
 - **Third-party cookie blocking stays OFF for the owner** (owner, 2026-11-26): with it on, Google signed them out almost daily. `diag.log` start lines show `3pcBlock=False`. The setting defaults to on for new installs.
 
