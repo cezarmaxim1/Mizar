@@ -96,6 +96,8 @@ public class SessionData
 {
     public List<SessionTab> Tabs { get; set; } = new();
     public int Active { get; set; }
+    /// <summary>Tabs of the other normal windows (Ctrl+N), one entry per window.</summary>
+    public List<SessionData> Extra { get; set; } = new();
 
     public static SessionData Load(string? path = null)
     {

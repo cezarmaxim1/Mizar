@@ -29,9 +29,89 @@ public partial class MainForm : Form
     void OpenPrivateWindow()
     {
         var main = mainWindow ?? this;
-        var w = new MainForm(startArgs.Where(a => a.StartsWith('-')).ToArray(), main);
+        var w = new MainForm(startArgs.Where(a => a.StartsWith('-')).ToArray(), main, isPrivate: true, anchor: this);
         main.privateWindows.Add(w);
         w.Show();
+    }
+
+    // ---------- More windows (Ctrl+N, taskbar "Fereastră nouă") ----------
+    // An extra window is a MainForm with the normal profile that shares the main window's settings,
+    // bookmarks, history and engine. The main window keeps the pipe, Drive sync, updates and the
+    // session, so it can't go away while extra windows are open: closing it then only drops its tabs
+    // (their RAM goes) and hides it, and the last extra window to close closes it for real.
+    readonly List<MainForm> extraWindows = new();
+    /// <summary>Restored tabs for an extra window (reopen-once / session).</summary>
+    SessionData? restoreInto;
+    /// <summary>Page to open in a new extra window instead of an empty tab.</summary>
+    string? startUrl;
+    /// <summary>Main window: set when everything closes (Ieșire, update, reopen-close), not just this window.</summary>
+    bool closingAll;
+    /// <summary>Main window: the normal window used last, where links from other apps open.</summary>
+    MainForm? lastUsed;
+    bool droppingTabs;
+
+    MainForm Main => mainWindow ?? this;
+    bool IsExtra => mainWindow != null && !IsPrivate;
+
+    /// <summary>Ctrl+N: a new normal window. While the main window is hidden, it comes back instead.</summary>
+    void OpenNewWindow(string? url = null) => Main.OpenNormalWindow(url, null, this);
+
+    MainForm? OpenNormalWindow(string? url, SessionData? restore, MainForm anchor)
+    {
+        if (IsDisposed) return null;
+        if (!Visible && restore == null) { _ = ShowMainAgain(url); return this; }
+        var w = new MainForm(startArgs.Where(a => a.StartsWith('-')).ToArray(), this, isPrivate: false, anchor: anchor)
+        {
+            startUrl = url,
+            restoreInto = restore,
+        };
+        extraWindows.Add(w);
+        w.Show();
+        if (restore == null) { w.Activate(); Native.SetForegroundWindow(w.Handle); }
+        return w;
+    }
+
+    /// <summary>The hidden main window is asked for again: show it with one tab.</summary>
+    async Task ShowMainAgain(string? url)
+    {
+        Show();
+        if (WindowState == FormWindowState.Minimized)
+            WindowState = lastWindowState == FormWindowState.Minimized ? FormWindowState.Normal : lastWindowState;
+        Activate();
+        Native.SetForegroundWindow(Handle);
+        if (!string.IsNullOrWhiteSpace(url)) await CreateTab(url);
+        else await NewTabFocused();
+    }
+
+    /// <summary>Main window closed while extra windows are open: drop its tabs and hide it.</summary>
+    void HideMainWindow()
+    {
+        if (!IsSelfTest) SaveWindow();
+        HideSuggestions();
+        Hide();
+        droppingTabs = true;
+        try { foreach (var t in tabs.ToList()) CloseTab(t); }
+        finally { droppingTabs = false; }
+        active = null;
+        SyncStrip();
+        UpdateTitle();
+        if (lastUsed == this) lastUsed = null;
+        sessionDirty = true;
+    }
+
+    /// <summary>"Ieșire": every window closes, not just this one.</summary>
+    void CloseAll()
+    {
+        Main.closingAll = true;
+        Main.Close();
+    }
+
+    /// <summary>Where a link from another app opens: the normal window used last.</summary>
+    MainForm LinkTarget()
+    {
+        if (lastUsed is { IsDisposed: false, Visible: true } w) return w;
+        if (Visible) return this;
+        return extraWindows.LastOrDefault(x => !x.IsDisposed) ?? this;
     }
     /// <summary>Hidden tabs get MemoryUsageTargetLevel.Low (ruled out for the Gmail stall on 2026-11-19).</summary>
     const bool LowMemoryForHiddenTabs = true;
@@ -64,7 +144,8 @@ public partial class MainForm : Form
     readonly List<BrowserTab> tabs = new();
     BrowserTab? active;
     readonly Stack<string> closedTabs = new();
-    readonly HistoryStore history = new();
+    /// <summary>Extra windows write into the main window's store; a private window has its own, read-only.</summary>
+    readonly HistoryStore history;
     readonly ToolTip tips = new();
     readonly string[] startArgs;
 
@@ -97,18 +178,23 @@ public partial class MainForm : Form
 
     int S(int v) => (int)Math.Round(v * DeviceDpi / 96f);
 
-    public MainForm(string[] args) : this(args, null) { }
+    public MainForm(string[] args) : this(args, null, false, null) { }
 
-    MainForm(string[] args, MainForm? main)
+    MainForm(string[] args, MainForm? main, bool isPrivate, MainForm? anchor)
     {
         startArgs = args;
         mainWindow = main;
-        IsPrivate = main != null;
+        IsPrivate = main != null && isPrivate;
         settings = main?.settings ?? Settings.Load();
         bookmarks = main?.bookmarks ?? BookmarkStore.Load();
-        firstRun = !IsPrivate && !BookmarkStore.Exists;
+        firstRun = main == null && !BookmarkStore.Exists;
         if (main != null) envTask = main.envTask;
-        history.ReadOnly = IsPrivate || IsSelfTest && !AppPaths.IsCustomRoot; // tests on real data must not write history
+        if (main != null && !IsPrivate) history = main.history;
+        else
+        {
+            history = new HistoryStore();
+            history.ReadOnly = IsPrivate || IsSelfTest && !AppPaths.IsCustomRoot; // tests on real data must not write history
+        }
         thirdPartyBlockedAtStart = settings.BlockThirdPartyCookies;
         Text = IsPrivate ? "Mizar – privat" : "Mizar";
         BackColor = Color.White;
@@ -121,10 +207,11 @@ public partial class MainForm : Form
         RestoreWindow();
         if (main != null)
         {
-            // cascade from the main window, never maximized over it
+            // cascade from the window it was opened from, never maximized over it
+            var from = anchor is { IsDisposed: false, Visible: true } ? anchor : main;
             WindowState = FormWindowState.Normal;
             StartPosition = FormStartPosition.Manual;
-            var r = main.WindowState == FormWindowState.Normal ? main.Bounds : main.RestoreBounds;
+            var r = from.WindowState == FormWindowState.Normal ? from.Bounds : from.RestoreBounds;
             Bounds = new Rectangle(r.X + S(32), r.Y + S(32), r.Width, r.Height);
         }
         lastWindowState = WindowState == FormWindowState.Minimized ? FormWindowState.Normal : WindowState;
@@ -195,12 +282,13 @@ public partial class MainForm : Form
         suggest.BringToFront();
         Resize += (_, _) => HideSuggestions();
         Deactivate += (_, _) => HideSuggestions();
+        Activated += (_, _) => { if (!IsPrivate) Main.lastUsed = this; };
 
         sessionTimer.Tick += (_, _) => SaveSession();
         sessionTimer.Start();
         driveUploadTimer.Tick += OnDriveUploadTick;
 
-        onBookmarksChanged = IsPrivate
+        onBookmarksChanged = mainWindow != null // only the main window uploads to Drive
             ? RebuildBookmarkBar
             : () => { RebuildBookmarkBar(); if (!applyingRemoteSync && !IsSelfTest && DriveSync.IsConnected(settings)) ScheduleDriveUpload(); };
         bookmarks.Changed += onBookmarksChanged;
@@ -215,6 +303,20 @@ public partial class MainForm : Form
         {
             ApplyDpi();
             if (IsPrivate) { sessionReady = true; await NewTabFocused(); return; }
+            if (IsExtra)
+            {
+                sessionReady = true;
+                if (restoreInto is { } rd)
+                {
+                    restoreInto = null;
+                    foreach (var t in rd.Tabs)
+                        if (!string.IsNullOrWhiteSpace(t.Url)) AddLazyTab(t.Url, t.Title);
+                    if (tabs.Count > 0) { Activate(tabs[Math.Clamp(rd.Active, 0, tabs.Count - 1)]); return; }
+                }
+                if (!string.IsNullOrWhiteSpace(startUrl)) await CreateTab(startUrl);
+                else await NewTabFocused();
+                return;
+            }
             var url = startArgs.FirstOrDefault(a => !a.StartsWith('-'));
             if (IsSelfTest)
             {
@@ -249,6 +351,11 @@ public partial class MainForm : Form
             if (url != null) await CreateTab(url);
             else if (restoreActive >= 0) Activate(tabs[restoreActive]);
             else await CreateTab(settings.HomePage);
+            if (restoreData != null)
+                foreach (var w in restoreData.Extra)
+                    if (w.Tabs.Count > 0) OpenNormalWindow(null, w, this);
+            // taskbar "Fereastră privată nouă" while Mizar wasn't running
+            if (startArgs.Contains("--new-private-window")) OpenPrivateWindow();
 
             List<string> queued;
             lock (pendingPipeUrls)
@@ -275,10 +382,31 @@ public partial class MainForm : Form
             if (DriveSync.IsConnected(settings)) _ = SyncBookmarksAsync(silent: true);
             _ = AutoCheckForUpdates();
             if (!IsSelfTest) _ = AutoUpdateYouTubeBlock();
+            TaskbarJumpList.Update(); // "Fereastră nouă" in the taskbar's right-click menu
+        };
+        FormClosing += (_, e) =>
+        {
+            // the main window carries the pipe, session and engine: with extra windows open it only hides
+            if (mainWindow == null && !closingAll && e.CloseReason == CloseReason.UserClosing
+                && extraWindows.Any(w => !w.IsDisposed))
+            {
+                e.Cancel = true;
+                BeginInvoke(HideMainWindow);
+            }
+        };
+        FormClosing += (_, e) =>
+        {
+            // the last extra window closes while the main window is hidden: its tabs are the session
+            if (!e.Cancel && IsExtra && mainWindow is { closingAll: false, Visible: false } mw
+                && mw.extraWindows.All(w => w == this || w.IsDisposed))
+            {
+                mw.sessionDirty = true;
+                mw.SaveSession();
+            }
         };
         FormClosing += async (_, e) =>
         {
-            if (cookiesLoggedAtClose || IsPrivate) return;
+            if (e.Cancel || cookiesLoggedAtClose || mainWindow != null) return;
             cookiesLoggedAtClose = true;
             e.Cancel = true;
             await LogGoogleCookies("close");
@@ -287,13 +415,20 @@ public partial class MainForm : Form
         // self-tests must never touch the owner's settings, history or session
         FormClosing += (_, e) =>
         {
-            if (e.Cancel) return;
-            foreach (var w in privateWindows.ToList()) w.Close(); // they live only as long as the main window
-            if (IsSelfTest || IsPrivate) return;
-            SaveWindow();
+            if (e.Cancel || mainWindow != null) return;
+            closingAll = true;
+            if (!IsSelfTest)
+            {
+                if (Visible) SaveWindow(); // a hidden main window saved its place when it hid
+                // before the extra windows go, so their tabs are in it; hidden and alone, the last
+                // extra window to close has already saved it
+                if (Visible || extraWindows.Count > 0) { sessionDirty = true; SaveSession(); }
+            }
+            // the other windows live only as long as the main window
+            foreach (var w in privateWindows.ToList()) w.Close();
+            foreach (var w in extraWindows.ToList()) w.Close();
+            if (IsSelfTest) return;
             if (settings.ClearHistoryOnExit) history.Clear(); else history.Flush();
-            sessionDirty = true;
-            SaveSession();
         };
 
         Microsoft.Win32.SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
@@ -303,12 +438,20 @@ public partial class MainForm : Form
             Microsoft.Win32.SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
             Microsoft.Win32.SystemEvents.PowerModeChanged -= OnPowerModeChanged;
             if (onBookmarksChanged != null) bookmarks.Changed -= onBookmarksChanged;
-            mainWindow?.privateWindows.Remove(this);
+            if (mainWindow is { } mw)
+            {
+                mw.privateWindows.Remove(this);
+                mw.extraWindows.Remove(this);
+                if (mw.lastUsed == this) mw.lastUsed = null;
+                // the last extra window closed while the main window was hidden: everything ends
+                if (IsExtra && !mw.closingAll && !mw.IsDisposed && !mw.Visible && mw.extraWindows.Count == 0)
+                    mw.BeginInvoke(mw.Close);
+            }
             sleepTimer.Stop(); sleepTimer.Dispose();
             zoomPoll.Stop(); zoomPoll.Dispose();
             sessionTimer.Stop(); sessionTimer.Dispose();
             driveUploadTimer.Stop(); driveUploadTimer.Dispose();
-            history.Dispose();
+            if (!IsExtra) history.Dispose(); // an extra window's store is the main window's
             menu.Dispose();
             tips.Dispose();
             globe?.Dispose();
@@ -786,6 +929,7 @@ public partial class MainForm : Form
         zoom.DropDownItems.Add(Item("100%", "Ctrl+0", () => { if (active != null) SetUserZoom(active, 1.0); }));
 
         menu.Items.Add(Item("Tab nou", "Ctrl+T", () => _ = NewTabFocused()));
+        menu.Items.Add(Item("Fereastră nouă", "Ctrl+N", () => OpenNewWindow()));
         menu.Items.Add(Item("Fereastră privată nouă", "Ctrl+Shift+N", OpenPrivateWindow));
         menu.Items.Add(Item("Redeschide tabul închis", "Ctrl+Shift+T", ReopenClosed));
         menu.Items.Add(new ToolStripSeparator());
@@ -800,7 +944,7 @@ public partial class MainForm : Form
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(Item("Repară conexiunea", "", () => _ = RepairConnection()));
         menu.Items.Add(Item("Setări", "", OpenSettings));
-        menu.Items.Add(Item("Ieșire", "", Close));
+        menu.Items.Add(Item("Ieșire", "", CloseAll));
         menu.Opening += (_, _) => miShowBar.Checked = settings.ShowBookmarksBar;
     }
 
@@ -808,6 +952,7 @@ public partial class MainForm : Form
 
     bool sessionReady; // don't overwrite the saved session before it has been restored
 
+    /// <summary>This window's tabs; on the main window, the extra windows' tabs too (one entry each in Extra).</summary>
     SessionData BuildSessionData()
     {
         var data = new SessionData();
@@ -817,19 +962,31 @@ public partial class MainForm : Form
             if (t == active) data.Active = data.Tabs.Count;
             data.Tabs.Add(new SessionTab { Url = t.Url, Title = t.Title });
         }
+        if (mainWindow != null) return data;
+        foreach (var w in extraWindows)
+            if (!w.IsDisposed && w.BuildSessionData() is { Tabs.Count: > 0 } wd) data.Extra.Add(wd);
+        // the main window is hidden (no tabs): the first extra window takes its place next time
+        if (data.Tabs.Count == 0 && data.Extra.Count > 0)
+        {
+            data.Tabs = data.Extra[0].Tabs;
+            data.Active = data.Extra[0].Active;
+            data.Extra.RemoveAt(0);
+        }
         return data;
     }
 
     void SaveReopenOnce()
     {
-        if (IsSelfTest || IsPrivate) return;
+        if (IsSelfTest || mainWindow != null) return;
         BuildSessionData().Save(AppPaths.ReopenOnceFile);
     }
 
     void SaveSession()
     {
-        if (!sessionDirty || !sessionReady || IsSelfTest || IsPrivate) return;
+        if (!sessionReady || IsSelfTest || mainWindow != null) return;
+        if (!sessionDirty && !extraWindows.Any(w => w.sessionDirty)) return;
         sessionDirty = false;
+        foreach (var w in extraWindows) w.sessionDirty = false;
         if (!settings.RestoreSession)
         {
             // nothing to reopen, so keep no list of open pages on disk either
@@ -861,6 +1018,11 @@ public partial class MainForm : Form
     {
         // maintenance commands from "Mizar.exe --netdiag/--fixnet": no window activation, no tab
         if (url.StartsWith("mizar-cmd:")) { _ = RunCommand(url["mizar-cmd:".Length..]); return; }
+        LinkTarget().BringUpAndOpen(url); // the normal window used last, maybe an extra one
+    }
+
+    void BringUpAndOpen(string url)
+    {
         if (WindowState == FormWindowState.Minimized)
             WindowState = lastWindowState == FormWindowState.Minimized ? FormWindowState.Normal : lastWindowState;
         Activate();
@@ -1980,6 +2142,38 @@ public partial class MainForm : Form
             pw2.Close();
             await Task.Delay(1000);
         }
+        if (startArgs.Contains("--windowtest"))
+        {
+            // Ctrl+N windows: closing the main one hides it (tabs dropped), Ctrl+N brings it back,
+            // the session lists every window, the last extra window to close ends everything
+            async Task<MainForm> NewWin(MainForm from)
+            {
+                from.OpenNewWindow();
+                var w = extraWindows[^1];
+                for (int i = 0; i < 40 && w.active?.Core == null; i++) await Task.Delay(250);
+                return w;
+            }
+            var w1 = await NewWin(this);
+            w1.active!.Core!.Navigate("https://example.com/");
+            await Task.Delay(3000);
+            keys += $"window: extra={extraWindows.Count} private={w1.IsPrivate} extraTabs={w1.tabs.Count} sharedHistory={ReferenceEquals(w1.history, history)}\n";
+            var sd = BuildSessionData();
+            keys += $"window: session mainTabs={sd.Tabs.Count} extraWindows={sd.Extra.Count} extraUrl={sd.Extra.FirstOrDefault()?.Tabs.FirstOrDefault()?.Url}\n";
+            Close();
+            await Task.Delay(2000);
+            keys += $"window: after closing main visible={Visible} disposed={IsDisposed} mainTabs={tabs.Count} extraAlive={!w1.IsDisposed}\n";
+            sd = BuildSessionData();
+            keys += $"window: session while hidden mainTabs={sd.Tabs.Count} extraWindows={sd.Extra.Count}\n";
+            w1.OpenNewWindow();
+            for (int i = 0; i < 40 && active?.Core == null; i++) await Task.Delay(250);
+            keys += $"window: Ctrl+N with main hidden -> mainVisible={Visible} mainTabs={tabs.Count} extra={extraWindows.Count}\n";
+            var w2 = await NewWin(w1);
+            keys += $"window: second extra={extraWindows.Count} cascaded={w2.Left > w1.Left}\n";
+            w2.Close(); w1.Close();
+            await Task.Delay(1500);
+            keys += $"window: extras closed -> mainVisible={Visible} extra={extraWindows.Count}\n";
+            cw = active!.Core!;
+        }
         if (startArgs.Contains("--downloadtest"))
         {
             // a page with <a id=l href="x.pdf" download>: a link download must still follow the settings
@@ -2349,7 +2543,7 @@ public partial class MainForm : Form
             await Task.WhenAny(cw.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, shot), Task.Delay(5000));
         }
         catch { }
-        Close();
+        CloseAll();
     }
 
     async Task LoadFavicon(BrowserTab tab, CoreWebView2 cw)
@@ -2470,7 +2664,7 @@ public partial class MainForm : Form
         tab.InFlight.Clear();
         sessionDirty = true;
 
-        if (tabs.Count == 0) { Close(); return; }
+        if (tabs.Count == 0) { if (!droppingTabs) Close(); return; }
         if (active == tab)
         {
             active = null;
@@ -2571,7 +2765,7 @@ public partial class MainForm : Form
     let c = null;
     if (e.shiftKey) c = { t: 'reopen', b: 'bar', o: 'bookmarks', n: 'private', tab: 'prevtab' }[k];
     else if (/^[1-9]$/.test(k)) c = 'tab' + k;
-    else c = { h: 'history', t: 'newtab', w: 'close', d: 'bookmark', l: 'address', j: 'downloads', tab: 'nexttab' }[k];
+    else c = { h: 'history', t: 'newtab', n: 'newwindow', w: 'close', d: 'bookmark', l: 'address', j: 'downloads', tab: 'nexttab' }[k];
     if (!c) return;
     e.preventDefault(); e.stopImmediatePropagation();
     window.chrome && chrome.webview && chrome.webview.postMessage({ mizarKey: c });
@@ -2588,6 +2782,7 @@ public partial class MainForm : Form
             case "close": if (active != null) CloseTab(active); break;
             case "reopen": ReopenClosed(); break;
             case "private": OpenPrivateWindow(); break;
+            case "newwindow": OpenNewWindow(); break;
             case "bookmark": ToggleBookmark(); break;
             case "bar": ToggleBar(); break;
             case "bookmarks": OpenBookmarkManager(); break;
@@ -3022,6 +3217,7 @@ public partial class MainForm : Form
             case Keys.Control | Keys.F4: if (active != null) CloseTab(active); return true;
             case Keys.Control | Keys.Shift | Keys.T: ReopenClosed(); return true;
             case Keys.Control | Keys.Shift | Keys.N: OpenPrivateWindow(); return true;
+            case Keys.Control | Keys.N: OpenNewWindow(); return true;
             case Keys.Control | Keys.L:
             case Keys.Alt | Keys.D:
             case Keys.F6: address.Focus(); address.SelectAll(); return true;

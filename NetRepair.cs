@@ -464,7 +464,12 @@ public partial class MainForm
         {
             case "fixnet": await RepairConnection(); break;
             case "netdiag": await RunNetDiag(parts.Length > 1 && parts[1].Length > 0 ? parts[1] : Path.Combine(AppPaths.Root, "netdiag.txt")); break;
-            case "reopen-close": SaveReopenOnce(); Close(); break;
+            case "reopen-close": SaveReopenOnce(); CloseAll(); break;
+            case "new-window": OpenNewWindow(); break; // taskbar jump list
+            case "new-private":
+                OpenPrivateWindow();
+                if (privateWindows.LastOrDefault() is { } pw) { pw.Activate(); Native.SetForegroundWindow(pw.Handle); }
+                break;
         }
     }
 

@@ -237,9 +237,9 @@ public partial class MainForm
                 "Actualizare Mizar", MessageBoxButtons.YesNo, MessageBoxIcon.Information);
             if (answer == DialogResult.Yes)
             {
-                SaveReopenOnce();
-                RestartAfterUpdate = true;
-                Close();
+                Main.SaveReopenOnce(); // every window's tabs
+                Main.RestartAfterUpdate = true;
+                CloseAll();
             }
         }
         catch (Exception ex)

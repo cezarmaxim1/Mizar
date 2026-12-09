@@ -14,6 +14,7 @@ Dates are when the feature was last verified.
 - **Self-update** from GitHub Releases. Releases 1.0.1, 1.0.2 and 1.0.3 are published.
 - **Google Drive bookmark sync** (`DriveSync.cs`).
 - **Private window** (Ctrl+Shift+N, menu "Fereastră privată nouă"): InPrivate profile, "Privat" chip, nothing written to disk. 2026-11-27, `--privatetest`: cookie only in the private profile, gone after reopen, no history entry, no host in `diag.log`. Not checked by eye on the owner's screen yet.
+- **More windows** (Ctrl+N, menu "Fereastră nouă") and the **taskbar jump list** ("Fereastră nouă", "Fereastră privată nouă"). 2026-12-09, `--windowtest`: extra window shares history, closing the main window hides it with no tabs, Ctrl+N brings it back, cascade, session lists every window. On a temp profile: `--new-window` and `--new-private-window` from a second launch open the windows, a link from outside lands in the window used last, `--reopen-close` brings both windows back with their tabs, closing the main and then the extra window ends the process. Jump list not checked by eye on the owner's taskbar yet.
 - **Gmail mitigations:** manual repair, automatic heal, black box, engine restart (see below).
 - **Not in any release yet:** commits after `v1.0.3` on `main`: the black box (`ffadc1d`) and the engine restart with the new reset (`3059911`). The owner's machine runs them from a local install.
 

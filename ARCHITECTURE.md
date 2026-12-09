@@ -4,14 +4,20 @@ Rules, commands and traps are in `AGENTS.md`. Open problems are in `STATUS.md`.
 
 ## Process model
 
-- **One window, one `MainForm`.** It is a partial class split across three files:
+- **One main window, one `MainForm` per window.** It is a partial class split across three files:
   - `MainForm.cs`: window, tabs, navigation, features, self-test runner;
   - `NetRepair.cs`: network watch, repair, heal, black box, diagnostics;
   - `Updater.cs`: update check UI.
 - **One shared `CoreWebView2Environment`** (`MainForm.envTask`) on `<data>\WebData`, so all tabs share one browser process.
   - If that process dies, `RecoverEngine` creates a new environment and gives every tab a new `WebView2` (`BrowserTab.ReplaceView`).
   - `engineGen` ignores the duplicate reports, one per tab, from the dead engine.
-- **Private windows (Ctrl+Shift+N)** are extra `MainForm`s (`IsPrivate`, `mainWindow`) sharing the main window's settings, bookmarks and environment. Their tabs use an InPrivate controller (`ProfileName = "mizar-private"`), so they share one in-memory profile that the engine drops when the last private tab closes. They write nothing: no history, session, zoom or favicons, and `diag.log` gets `private` instead of hosts (`DH`/`DiagHost`). Closing the main window closes them; links from other apps always go to the main window.
+- **Private windows (Ctrl+Shift+N)** are extra `MainForm`s (`IsPrivate`, `mainWindow`) sharing the main window's settings, bookmarks and environment. Their tabs use an InPrivate controller (`ProfileName = "mizar-private"`), so they share one in-memory profile that the engine drops when the last private tab closes. They write nothing: no history, session, zoom or favicons, and `diag.log` gets `private` instead of hosts (`DH`/`DiagHost`). Closing the main window for real closes them.
+- **Extra normal windows (Ctrl+N, menu and taskbar "Fereastră nouă")** are `MainForm`s with `mainWindow` set and `IsPrivate` false (`IsExtra`). They share the main window's settings, bookmarks, environment and `HistoryStore`; the main window alone keeps the pipe, Drive upload, updates and the session.
+  - So the main window never closes while extra windows are open: `HideMainWindow` drops its tabs (their RAM goes) and hides it. Ctrl+N, or the taskbar task, shows it again instead of making another window. The last extra window to close closes it for real.
+  - `closingAll` (Ieșire, update restart, `--reopen-close`, end of a self-test, Windows shutdown) closes everything instead.
+  - The session and `reopen-once.json` keep each extra window's tabs in `SessionData.Extra`; they come back as separate windows.
+  - Links from other apps open in the normal window used last (`lastUsed`, `LinkTarget`).
+- **Taskbar jump list** (`JumpList.cs`, `TaskbarJumpList.Update` at start): tasks "Fereastră nouă" (`--new-window`) and "Fereastră privată nouă" (`--new-private-window`), sent to the running instance as `mizar-cmd:new-window` / `new-private`; when Mizar isn't running they simply start it. The custom list replaces the "Recent" list Windows kept for Mizar, on purpose (it showed addresses opened from other apps).
 - **Single instance per data folder** (`SingleInstance` in `AppServices.cs`): a mutex `Local\Mizar.Instance.<id>` plus a pipe `Mizar.Open.<id>`.
   - A second launch sends its URL, or `mizar-cmd:fixnet|netdiag`, and exits.
   - URLs that arrive before the session is ready wait in `pendingPipeUrls`.
@@ -22,6 +28,7 @@ Rules, commands and traps are in `AGENTS.md`. Open problems are in `STATUS.md`.
 | File | Owns |
 |---|---|
 | `Program.cs` | Entry point and CLI flags; installs `ErrorLog`; hands off to a running instance; `Updater.CleanupOld()` at start, `Updater.ApplyStaged()` after the window closes. |
+| `JumpList.cs` | `TaskbarJumpList`: the taskbar's right-click tasks (COM `ICustomDestinationList`). |
 | `MainForm.cs` | Layout and custom caption (`WndProc`: `WM_NCCALCSIZE`, `WM_NCHITTEST`, `RecalcFrame`, `EnsureClientOnScreen`).<br>Tab lifecycle (`CreateTab`, `AddLazyTab`, `InitTab`, `Wire`, `Activate`, `CloseTab`, `RecoverEngine`) and sleeping (`SleepInactiveTabs`).<br>Zoom (`ApplySiteZoom`, `CheckZoom`, `zoomPoll`), DPI (`ApplyDpi`), theme (`ApplyTheme`), engine flags (`EngineOptions`).<br>Shortcuts (`ProcessCmdKey`, `ShortcutScript`, `RunShortcut`), downloads, session, `RunSelfTest`. |
 | `TabStrip.cs` | `BrowserTab`: the per-tab model (`View`, `Url`, `PendingUrl`, `InFlight`, `Receivers`, `Crashes`, zoom state).<br>`TabStrip`: owner-drawn tabs and window buttons; empty areas return `HTTRANSPARENT`. |
 | `ModernUi.cs` | `Theme` (palette, `Dpi`, `UiFont`, `DrawGlyph`, `ApplyToDialog`), `HitTestPanel`, `RoundButton`, `TextChip`, `AddressBox` (with the `SecurityLevel` chip), `ModernRenderer`, `Native` (P/Invoke). |

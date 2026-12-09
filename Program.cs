@@ -46,6 +46,9 @@ static class Program
             if (guard == null) SingleInstance.SendToRunning(cmd);
             return; // nothing to repair when Mizar isn't running
         }
+        // taskbar jump list; when Mizar isn't running it simply starts (the private window opens after it)
+        if (guard == null && args.Contains("--new-window") && SingleInstance.SendToRunning("mizar-cmd:new-window")) return;
+        if (guard == null && args.Contains("--new-private-window") && SingleInstance.SendToRunning("mizar-cmd:new-private")) return;
         if (guard == null)
         {
             var url = args.FirstOrDefault(a => !a.StartsWith('-')) ?? "";
