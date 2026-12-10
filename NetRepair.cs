@@ -121,6 +121,7 @@ public partial class MainForm
     {
         if (envTask == null) return "no engine";
         if (flushing) return "busy";
+        if (downloads.Any(Running)) return "skipped, download running"; // it would cut it
         flushing = true;
         CoreWebView2Controller? ctl = null;
         try
@@ -464,7 +465,10 @@ public partial class MainForm
         {
             case "fixnet": await RepairConnection(); break;
             case "netdiag": await RunNetDiag(parts.Length > 1 && parts[1].Length > 0 ? parts[1] : Path.Combine(AppPaths.Root, "netdiag.txt")); break;
-            case "reopen-close": SaveReopenOnce(); CloseAll(); break;
+            case "reopen-close":
+                // never cut a download for an install: the caller sees Mizar still running
+                if (downloads.Any(Running)) { DiagLog.Write("reopen-close refused: download running"); break; }
+                SaveReopenOnce(); CloseAll(); break;
             case "new-window": OpenNewWindow(); break; // taskbar jump list
             case "new-private":
                 OpenPrivateWindow();

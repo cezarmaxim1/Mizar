@@ -102,6 +102,7 @@ public partial class MainForm : Form
     /// <summary>"Ieșire": every window closes, not just this one.</summary>
     void CloseAll()
     {
+        if (!MayCutDownloads()) return;
         Main.closingAll = true;
         Main.Close();
     }
@@ -386,8 +387,12 @@ public partial class MainForm : Form
         };
         FormClosing += (_, e) =>
         {
+            if (!e.Cancel && e.CloseReason == CloseReason.UserClosing && HoldForDownloads()) e.Cancel = true;
+        };
+        FormClosing += (_, e) =>
+        {
             // the main window carries the pipe, session and engine: with extra windows open it only hides
-            if (mainWindow == null && !closingAll && e.CloseReason == CloseReason.UserClosing
+            if (!e.Cancel && mainWindow == null && !closingAll && e.CloseReason == CloseReason.UserClosing
                 && extraWindows.Any(w => !w.IsDisposed))
             {
                 e.Cancel = true;
@@ -2182,6 +2187,52 @@ public partial class MainForm : Form
             var dir = Directory.Exists(settings.DownloadFolder) ? settings.DownloadFolder : KnownFolders.Downloads;
             keys += $"download: files in folder -> {string.Join(", ", Directory.GetFiles(dir).Select(Path.GetFileName))}\n";
         }
+        if (startArgs.Contains("--downloadguard"))
+        {
+            // a slow download (<a id=l download>): must keep receiving with its tab asleep and closed
+            var first = tabs[0];
+            await cw.ExecuteScriptAsync("document.getElementById('l').click()");
+            await Task.Delay(3000);
+            var d = downloads.LastOrDefault();
+            if (d == null) keys += "downloadguard: no download started\n";
+            else
+            {
+                async Task<string> Grow()
+                {
+                    long a = d.Op.BytesReceived;
+                    await Task.Delay(4000);
+                    return $"{a} -> {d.Op.BytesReceived} {d.Op.State}";
+                }
+                await CreateTab("about:blank");
+                await Task.Delay(2000);
+                bool suspended = false;
+                try { suspended = await first.Core!.TrySuspendAsync(); } catch (Exception ex) { keys += $"downloadguard: suspend {ex.Message}\n"; }
+                keys += $"downloadguard: tab suspended={suspended} bytes {await Grow()}\n";
+                CloseTab(first);
+                keys += $"downloadguard: tab closed parked={parkedTabs.Count} bytes {await Grow()}\n";
+                Close();
+                await Task.Delay(1000);
+                keys += $"downloadguard: close last window -> still open={!IsDisposed && Visible}\n";
+                for (int i = 0; i < 60 && d.Op.State == CoreWebView2DownloadState.InProgress; i++) await Task.Delay(1000);
+                await Task.Delay(1000);
+                keys += $"downloadguard: end {d.Op.State} {d.Op.BytesReceived} parked={parkedTabs.Count}\n";
+                // the same in an extra window that is closed while another is open: it hides, then goes
+                OpenNewWindow(first.Url);
+                var w = extraWindows[^1];
+                for (int i = 0; i < 40 && w.active?.Core == null; i++) await Task.Delay(250);
+                await Task.Delay(3000);
+                await w.active!.Core!.ExecuteScriptAsync("document.getElementById('l').click()");
+                await Task.Delay(3000);
+                var d2 = downloads.LastOrDefault();
+                w.Close();
+                await Task.Delay(1500);
+                keys += $"downloadguard: extra window closed -> hidden={!w.IsDisposed && !w.Visible} running={d2 != null && Running(d2)}\n";
+                for (int i = 0; i < 60 && downloads.Count > 0; i++) await Task.Delay(1000);
+                await Task.Delay(1500);
+                keys += $"downloadguard: extra end {d2?.Op.State} windowGone={w.IsDisposed} extra={extraWindows.Count}\n";
+                cw = active!.Core!;
+            }
+        }
         if (startArgs.Contains("--cookietest"))
         {
             await LogGoogleCookies("test");
@@ -2657,11 +2708,8 @@ public partial class MainForm : Form
         if (i < 0) return;
         if (!string.IsNullOrEmpty(tab.Url) && tab.Url != "about:blank") closedTabs.Push(tab.Url);
         tabs.RemoveAt(i);
-        content.Controls.Remove(tab.View);
-        tab.View.Dispose();
-        tab.SetFavicon(null, false); // release the tab's own icon
-        tab.Receivers.Clear();
-        tab.InFlight.Clear();
+        if (downloads.Any(d => d.Tab == tab)) ParkTab(tab);
+        else DisposeTab(tab);
         sessionDirty = true;
 
         if (tabs.Count == 0) { if (!droppingTabs) Close(); return; }
@@ -2671,6 +2719,15 @@ public partial class MainForm : Form
             Activate(tabs[Math.Min(i, tabs.Count - 1)]);
         }
         else SyncStrip();
+    }
+
+    void DisposeTab(BrowserTab tab)
+    {
+        content.Controls.Remove(tab.View);
+        tab.View.Dispose();
+        tab.SetFavicon(null, false); // release the tab's own icon
+        tab.Receivers.Clear();
+        tab.InFlight.Clear();
     }
 
     void ReopenClosed()
@@ -2984,6 +3041,7 @@ public partial class MainForm : Form
         {
             try { Directory.CreateDirectory(folder); } catch { }
             e.ResultFilePath = UniquePath(folder, name);
+            TrackDownload(sender as CoreWebView2, e.DownloadOperation);
             return;
         }
 
@@ -2995,7 +3053,11 @@ public partial class MainForm : Form
                 using var d = new SaveFileDialog { FileName = name, InitialDirectory = folder, OverwritePrompt = true };
                 var ext = Path.GetExtension(name);
                 d.Filter = ext.Length > 0 ? $"Fișier {ext}|*{ext}|Toate fișierele|*.*" : "Toate fișierele|*.*";
-                if (d.ShowDialog(this) == DialogResult.OK) e.ResultFilePath = d.FileName;
+                if (d.ShowDialog(this) == DialogResult.OK)
+                {
+                    e.ResultFilePath = d.FileName;
+                    TrackDownload(sender as CoreWebView2, e.DownloadOperation);
+                }
                 else e.Cancel = true;
             }
             finally { deferral.Complete(); }

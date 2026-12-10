@@ -25,6 +25,7 @@ For modules, data flow and design decisions, read `ARCHITECTURE.md`. For what's 
 - **Build:** `dotnet build -c Release` → `bin\Release\net10.0-windows\Mizar.exe`.
 - **Install for the owner.** Local source is the base: the owner's copy is installed from here, never through the self-updater. The owner allows closing their Mizar for this without asking, **as long as open tabs are preserved and reopened identically**.
   1. Close it preserving open tabs: run `"$LOCALAPPDATA\Programs\Mizar\Mizar.exe" --reopen-close` (saves all open tabs + active tab to one-shot `reopen-once.json` and closes cleanly, even with `RestoreSession` off). Wait for `Mizar` to exit; fall back to posting `WM_CLOSE` to its `WindowsForms10.Window*` top-level window (never `Process.CloseMainWindow`), and force-kill only if it still doesn't exit.
+     If a download is running, Mizar refuses (`diag.log`: `reopen-close refused`): wait for it, never force-kill or answer the quit question.
   2. `dotnet publish -c Release -r win-x64 --self-contained false -o "$LOCALAPPDATA/Programs/Mizar"`
   3. Delete `*.xml`, `*.pdb` and `Microsoft.Web.WebView2.Wpf.dll` from that folder.
   4. Relaunch it (`Mizar.exe` automatically restores the exact tabs from `reopen-once.json` and deletes the file), and tell the owner it was restarted with their tabs reopened.
@@ -54,6 +55,7 @@ For modules, data flow and design decisions, read `ARCHITECTURE.md`. For what's 
     | `--scheme light\|dark\|auto` | page colour scheme |
     | `--cookietest` | writes a `cookies test google:` line to `diag.log` |
     | `--downloadtest` | clicks `#l` (a link with `download`); the file must land in `DownloadFolder` |
+    | `--downloadguard` | needs a local server with a slow (~30 s) attachment behind `<a id=l download>`; `AskWhereToSave` off in the test `settings.json`: the download keeps receiving with its tab suspended and closed, closing the last window is refused, a closed extra window hides until done |
     | `--bardragtest` | needs 20+ bookmarks so the bar overflows; drags hidden bookmarks onto the bar and within the » list, through `BookmarkBar.MousePos`/`LeftDown` |
     | `--settingstest` | opens Settings as if the screen were 700 px tall, then at the real height; saves `<outfile>.settings-*.png`; Save/Cancel must stay visible |
     | `--exttest` / `--admarkers` | loads the unpacked extension in `MIZAR_EXT_DIR` (extensions on only in this test), reloads, samples YouTube ad markers for 30 s; `--admarkers` samples without it |
