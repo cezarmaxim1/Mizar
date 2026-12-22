@@ -57,7 +57,7 @@ For modules, data flow and design decisions, read `ARCHITECTURE.md`. For what's 
     | `--downloadtest` | clicks `#l` (a link with `download`); the file must land in `DownloadFolder` |
     | `--downloadguard` | needs a local server with a slow (~30 s) attachment behind `<a id=l download>`; `AskWhereToSave` off in the test `settings.json`: the download keeps receiving with its tab suspended and closed, closing the last window is refused, a closed extra window hides until done |
     | `--bardragtest` | needs 20+ bookmarks so the bar overflows; drags hidden bookmarks onto the bar and within the » list, through `BookmarkBar.MousePos`/`LeftDown` |
-    | `--settingstest` | opens Settings as if the screen were 700 px tall, then at the real height; saves `<outfile>.settings-*.png`; Save/Cancel must stay visible |
+    | `--settingstest` | opens Settings as if the screen were 700 px tall, then at the real height; saves `<outfile>.settings-*.png`; Save/Cancel must stay visible. With `--ytbutton`: also presses "Actualizează acum" (YouTube lists; downloads them) and reports the status line before and after |
     | `--exttest` / `--admarkers` | loads the unpacked extension in `MIZAR_EXT_DIR` (extensions on only in this test), reloads, samples YouTube ad markers for 30 s; `--admarkers` samples without it |
     | `--ytupdate` | builds the YouTube script now (`YouTubeBlock`: downloads uBO + lists), adds it, reloads, samples YouTube ad markers. Use a video URL |
     | `--windowtest` | Ctrl+N window: shares history, closing the main window hides it with no tabs, Ctrl+N shows it again, second window cascades, session lists every window |

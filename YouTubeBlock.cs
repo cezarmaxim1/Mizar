@@ -70,6 +70,11 @@ public static class YouTubeBlock
     public static bool Due() =>
         DateTimeOffset.UtcNow - DateTimeOffset.FromUnixTimeSeconds(LoadState().CheckedUtc) >= Interval;
 
+    /// <summary>Unix seconds of the last successful build; 0 if never.</summary>
+    public static long LastUpdatedUtc => LoadState().CheckedUtc;
+
+    public static bool Busy => busy;
+
     static bool busy;
 
     /// <summary>Downloads, rebuilds and stores the script. Returns a short status for diag.log.</summary>

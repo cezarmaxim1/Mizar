@@ -1860,6 +1860,29 @@ public partial class MainForm : Form
             if (t.Core != null) await AddYouTubeScript(t.Core); // applies from each tab's next page load
     }
 
+    /// <summary>
+    /// Settings → "Actualizează acum": rebuild now, then reload open YouTube tabs so the new script
+    /// applies at once (sleeping ones pick it up at their next load). Returns false if nothing new was built.
+    /// </summary>
+    async Task<bool> UpdateYouTubeBlockNow()
+    {
+        var before = YouTubeBlock.LastUpdatedUtc;
+        if (YouTubeBlock.Busy) // the daily update is running: wait for it instead of starting another
+            while (YouTubeBlock.Busy) await Task.Delay(500);
+        else
+            await UpdateYouTubeBlock();
+        if (YouTubeBlock.LastUpdatedUtc == before) return false;
+        foreach (var t in tabs)
+        {
+            var cw = t.Core;
+            if (cw == null || cw.IsSuspended) continue;
+            if (Uri.TryCreate(cw.Source, UriKind.Absolute, out var u) &&
+                (u.Host == "youtube.com" || u.Host.EndsWith(".youtube.com")))
+                try { cw.Reload(); } catch { }
+        }
+        return true;
+    }
+
     /// <summary>"urlPatterns" (URLPattern syntax) or "urls" (older wildcard form), whichever the engine took.</summary>
     static string? blockListMode;
 
@@ -2025,6 +2048,19 @@ public partial class MainForm : Form
                     using var bmp = new Bitmap(f.Width, f.Height);
                     f.DrawToBitmap(bmp, new Rectangle(Point.Empty, f.Size));
                     bmp.Save($"{outFile}.settings-{(h == 0 ? "real" : h.ToString())}.png");
+                    if (h == 0 && startArgs.Contains("--ytbutton"))
+                    {
+                        // presses "Actualizează acum" (YouTube lists) and waits up to 3 min for its status line
+                        static IEnumerable<Control> All(Control c) => c.Controls.Cast<Control>().SelectMany(x => All(x).Prepend(x));
+                        var btn = All(f).OfType<Button>().First(b => b.Text == "Actualizează acum");
+                        var lbl = All(f).OfType<Label>().First(l => l.Text.StartsWith("Liste uBlock Origin"));
+                        keys += $"ytbutton before: {lbl.Text}\n";
+                        btn.PerformClick();
+                        for (int i = 0; i < 360 && !btn.Enabled; i++) await Task.Delay(500);
+                        keys += $"ytbutton after: {lbl.Text} payload={(YouTubeBlock.Payload?.Length ?? 0) / 1024}KB\n";
+                        f.DrawToBitmap(bmp, new Rectangle(Point.Empty, f.Size));
+                        bmp.Save($"{outFile}.settings-yt.png");
+                    }
                     f.Close();
                 });
                 OpenSettings();
@@ -3169,7 +3205,7 @@ public partial class MainForm : Form
     {
         using var f = new SettingsForm(settings, ClearData, ImportOpera, ImportChrome, OpenBookmarkManager, MakeDefaultBrowser,
             ConnectDriveAsync, () => SyncBookmarksAsync(silent: false), () => DriveSync.Disconnect(settings), url => _ = CreateTab(url),
-            () => CheckForUpdates(manual: true));
+            () => CheckForUpdates(manual: true), UpdateYouTubeBlockNow);
         if (f.ShowDialog(this) != DialogResult.OK) return;
         foreach (var t in tabs)
             if (t.Core != null) ApplySettings(t.Core);

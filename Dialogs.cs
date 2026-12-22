@@ -87,7 +87,7 @@ public class SettingsForm : Form
 
     public SettingsForm(Settings settings, Func<CoreWebView2BrowsingDataKinds, Task> clear, Action importOpera, Action importChrome,
         Action manage, Action makeDefault, Func<Task> connectDrive, Func<Task> syncDrive, Action disconnectDrive, Action<string> openUrl,
-        Func<Task> checkUpdates)
+        Func<Task> checkUpdates, Func<Task<bool>> updateYouTube)
     {
         s = settings;
         Text = "Setări";
@@ -140,6 +140,38 @@ public class SettingsForm : Form
 
         col.Controls.Add(Ui.Header("Confidențialitate"));
         col.Controls.Add(ads);
+
+        // YouTube ads: uBO's lists update by themselves about once a day; this forces it now
+        var ytStatus = new Label { AutoSize = true, Tag = "muted", Margin = new Padding(0, 7, 8, 3) };
+        void RefreshYouTubeUi(string? note = null)
+        {
+            var at = YouTubeBlock.LastUpdatedUtc;
+            var when = at > 0 ? DateTimeOffset.FromUnixTimeSeconds(at).ToLocalTime().ToString("dd.MM HH:mm") : "niciodată";
+            ytStatus.Text = $"Liste uBlock Origin (YouTube): {when}" + (note == null ? "" : " · " + note);
+        }
+        RefreshYouTubeUi();
+        var btnYt = Ui.Btn("Actualizează acum");
+        btnYt.Enabled = ads.Checked;
+        ads.CheckedChanged += (_, _) => btnYt.Enabled = ads.Checked;
+        btnYt.Click += async (_, _) =>
+        {
+            btnYt.Enabled = false;
+            ytStatus.Text = "Liste uBlock Origin (YouTube): se actualizează...";
+            bool ok = false;
+            try { ok = await updateYouTube(); }
+            finally
+            {
+                if (!IsDisposed)
+                {
+                    btnYt.Enabled = ads.Checked;
+                    RefreshYouTubeUi(ok ? "gata" : "nu a reușit");
+                }
+            }
+        };
+        var ytRow = Row(btnYt, ytStatus);
+        ytRow.Margin = new Padding(20, 0, 0, 2);
+        col.Controls.Add(ytRow);
+
         col.Controls.Add(trackers);
         col.Controls.Add(thirdParty);
         col.Controls.Add(new Label

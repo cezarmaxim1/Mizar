@@ -109,6 +109,7 @@ On 2026-11-16 17:19 (manual repair) and on 2026-11-17 08:52 (automatic heal), th
 ## YouTube ads
 
 - **2026-11-27: built in, without the extension** (`YouTubeBlock.cs`, owner's choice: uBO's own lists and code, auto-updated daily, no extension that MV2's end could break). Verified on an isolated profile, not signed in: same video, pre-roll + sponsored card before, none after (0 ad markers over 30 s, video plays). Build: 39 scriptlets, 19 hiding rules, ~100 KB.
+- **2026-12-22: manual refresh** in Settings → Confidențialitate, under "Blochează reclamele": "Actualizează acum" + date of the last build. It rebuilds at once (or waits for a daily update already running) and reloads open, awake YouTube tabs. Asked by the owner after 2 ads got through on the other PC until a restart. Verified with `--settingstest --ytbutton` on an isolated profile: "niciodată" → "22.12 08:30 · gata", uBO 1.78.0, 4/4 lists, 38 scriptlets, 103 KB.
 - Not verified: signed in to YouTube, and home-page feed ads (none showed signed out, even without blocking).
 - Bug found while building: uBO's `getExtFilterDomainIterator()` reuses one object per item; copying with `Array.from` gave every rule only its last domain.
 
