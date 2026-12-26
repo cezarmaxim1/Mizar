@@ -11,7 +11,7 @@
     <ApplicationIcon>Mizar.ico</ApplicationIcon>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <Product>Mizar</Product>
-    <Version>1.0.9</Version>
+    <Version>1.0.10</Version>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
   </PropertyGroup>
 
