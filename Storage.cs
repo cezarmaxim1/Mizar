@@ -42,6 +42,11 @@ public class Settings
     /// <summary>Colour scheme web pages are told to use (CSS prefers-color-scheme): "auto" (follow Windows, default), "light" or "dark".</summary>
     public string WebColorScheme { get; set; } = "auto";
     public bool SavePasswords { get; set; } = true;
+    /// <summary>Addresses, phone numbers and other form data. Null (settings from before 2026-12-26) = same as SavePasswords.</summary>
+    public bool? SaveFormData { get; set; }
+    [JsonIgnore] public bool SavesFormData => SaveFormData ?? SavePasswords;
+    /// <summary>Sites (hosts) that may open pop-ups without a click.</summary>
+    public HashSet<string> PopupSites { get; set; } = new();
     public bool ShowBookmarksBar { get; set; } = true;
     /// <summary>Reopen last session's tabs at startup (otherwise just the home page).</summary>
     public bool RestoreSession { get; set; } = false;

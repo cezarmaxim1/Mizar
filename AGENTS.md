@@ -53,6 +53,7 @@ For modules, data flow and design decisions, read `ARCHITECTURE.md`. For what's 
     | `--updatetest` | update check and staging; `MIZAR_UPDATE_URL` points it at a fake API |
     | `--monitortest` | DPI and wrong-monitor repair; needs 2 monitors |
     | `--scheme light\|dark\|auto` | page colour scheme |
+    | `--securitytest` | use `https://example.com`: pop-ups without a click blocked, forged shortcut messages ignored, permission list and revoke (`<outfile>.permissions.png`), third-party cookies: Google/YouTube sent, httpbin.org blocked |
     | `--cookietest` | writes a `cookies test google:` line to `diag.log` |
     | `--downloadtest` | clicks `#l` (a link with `download`); the file must land in `DownloadFolder` |
     | `--downloadguard` | needs a local server with a slow (~30 s) attachment behind `<a id=l download>`; `AskWhereToSave` off in the test `settings.json`: the download keeps receiving with its tab suspended and closed, closing the last window is refused, a closed extra window hides until done |
@@ -136,4 +137,5 @@ For modules, data flow and design decisions, read `ARCHITECTURE.md`. For what's 
 - **Network:**
   - No automatic socket flush on slow loads: it can cut downloads (owner's decision).
   - Never attach CDP to a stuck service worker (`Target.attachToTarget`): it crashed the page's process (`STATUS.md`).
+- **Messages from pages:** any page can call `chrome.webview.postMessage`. Accept a command only with the secret from `ShortcutScript` or from a built-in page, and never let page code see that secret.
 - **Google sign-in** works through the normal page. If Google ever blocks it as an "embedded browser", adjust the user agent.

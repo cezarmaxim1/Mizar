@@ -41,6 +41,7 @@ Rules, commands and traps are in `AGENTS.md`. Open problems are in `STATUS.md`.
 | `AppServices.cs` | `InternalPages` (`/history`, `/crashed`), `ErrorLog` (`errors.log`, rotated at 512 KB), `DiagLog` (`diag.log`, rotated at 256 KB), `SingleInstance`, `DefaultBrowser`. |
 | `NetRepair.cs` | Background network watch (`WireNetWatch`/`SetNetWatch`, `InFlight`), `FlushSockets`, `ResetServiceWorkers`, `RepairConnection`, `PageProbe`, `LogSlowLoad` → `WedgedWorker` → `HealWedgedWorker`, `BlackBox` (helpers `Cdp`, `Eval`), `OnPowerModeChanged`, `RunNetDiag`. |
 | `Downloads.cs` | Running downloads: tracking and `diag.log` outcome, parked (closed but still downloading) tabs, hidden windows, quit confirmation, keep-awake. `FlushSockets` is skipped while one runs. |
+| `Protection.cs` | `CookieExceptions` (Google/YouTube cookies allowed when third-party cookies are blocked), pop-up blocking and its chip, the shortcut token, site permission list (`PermissionsDialog`), `--securitytest`. |
 | `YouTubeBlock.cs` + `YouTubeBuild.js` | YouTube ads, uBlock Origin's way, without the extension. About once a day: latest uBO release from GitHub (only `js/`, `lib/`) + uBO filters, quick fixes, unbreak and EasyList into `<data>\ytblock\work`. A hidden WebView (folder mapping `ytbuild.mizar.internal`) runs `YouTubeBuild.js`, which uses uBO's own parser and `make-scriptlets.js` to keep only YouTube rules and emit one script (scriptlets + hiding CSS in a constructed stylesheet) → `ytblock\youtube.js`. Every tab gets it via `AddScriptToExecuteOnDocumentCreated`; it returns at once outside youtube.com / youtube-nocookie.com. On only while "Blochează reclamele" is on. |
 | `Updater.cs` | `Updater`: GitHub Releases check, ECDSA verify, stage, swap on exit, `--release-genkey`/`--release-sign`. |
 
@@ -72,8 +73,10 @@ Rules, commands and traps are in `AGENTS.md`. Open problems are in `STATUS.md`.
 - **Engine flags** (`EngineOptions`):
   - `--enable-features=HttpsUpgrades`: HTTPS-First, falling back to HTTP;
   - `--test-third-party-cookie-phaseout`: only way that works to block third-party cookies;
+    - except cookies that belong to Google and YouTube (`CookieExceptions.Sites`), on any page: written as cookie site settings in the profile's `Preferences` before the engine starts, which the flag honours (verified 2026-12-26). Trade-off: Google can recognise the owner on sites that embed it; its ad and analytics domains are not on the list;
   - `AreHostObjectsAllowed=false`;
-  - permissions left to the engine's own prompt.
+  - permissions left to the engine's own prompt; saved answers are listed and revoked in Settings.
+- **Pop-ups:** WebView2 turns the engine's blocker off, so `NewWindowRequested` without `IsUserInitiated` is refused and a chip offers to open it or to always allow the site (`Settings.PopupSites`).
 - **Facebook Pixel blocked by path only** (`fbevents.js`, `facebook.com/tr`), so logins and embeds keep working. YouTube ads can't be blocked by domain: they come from the same servers as the videos.
 - **Built-in pages on `https://mizar.internal/`:** real navigations, sent with `X-Frame-Options: DENY` and `frame-ancestors 'none'`. History commands (`postMessage`) are accepted only from the history page itself.
 - **Self-update:**

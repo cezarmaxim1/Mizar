@@ -6,6 +6,7 @@ Dates are when the feature was last verified.
 
 - **Browsing:** tabs, navigation, address bar with suggestions, bookmark bar and manager, Opera import (bookmarks and favicons), downloads to a chosen folder, settings, per-site zoom, history page, dark mode (live). 2026-11-14.
 - **Privacy:** ad and tracker blocking, third-party cookies blocked, HTTPS-First, security chip in the address bar, history wiped on exit. 2026-11-14.
+- **Security hardening** (`Protection.cs`). 2026-12-26, `--securitytest` on new and used profiles: pop-ups without a click blocked, pages can't fake Mizar's shortcuts, permission list with revoke, third-party cookies blocked except Google/YouTube. Passwords and form data have separate settings and delete buttons (checked in the `--settingstest` picture only).
 - **Reliability:**
   - single instance with URL hand-off;
   - session restore (lazy tabs, off by default);
@@ -131,7 +132,7 @@ On 2026-11-16 17:19 (manual repair) and on 2026-11-17 08:52 (automatic heal), th
   - Fixed 2026-12-04: a never-edited local list (`UpdatedAt` 0) lets Drive's copy win on sync, instead of
     being stamped "now" and uploaded over it (Mizar for Android had the same flaw; fixed there in 0.1.2).
 
-- **Third-party cookie blocking stays OFF for the owner** (owner, 2026-11-26): with it on, Google signed them out almost daily. `diag.log` start lines show `3pcBlock=False`. The setting defaults to on for new installs.
+- **Third-party cookie blocking is back ON for the owner, with Google and YouTube excepted** (owner's request, 2026-12-26). It had been off since 2026-11-26 because Google signed them out almost daily. The exception is verified on test profiles, not on a signed-in account: **watch whether Google stays signed in for a few days.** `diag.log` has `cookie exceptions (Google): ...` at start; if the sign-outs return, turn the setting off.
 
 - **Focus ring on the page's first link after switching tabs** (2026-11-20, e.g. "Skip to main content" on Reddit). Cause, read from the WinForms WebView2 IL: `Select(directed: true)` stores `MoveFocus(Next)`, and hiding the focused old WebView made WinForms select the next control that way. `Activate` now focuses the new tab before hiding the old one. Not reproducible in a self-test (no foreground window); awaits the owner's check.
 

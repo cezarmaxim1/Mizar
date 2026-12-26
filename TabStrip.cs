@@ -17,9 +17,13 @@ public class BrowserTab
         var old = View;
         View = new() { Dock = DockStyle.Fill, Visible = false };
         InFlight.Clear(); Uploads.Clear(); LastCpu = null; NetWatch = false; Receivers.Clear(); Crashes.Clear();
-        CertError = false; ZoomHost = null; ExpectedZoom = 1.0; SlowLogged = false;
+        CertError = false; ClearPopups(); ZoomHost = null; ExpectedZoom = 1.0; SlowLogged = false;
         return old;
     }
+    /// <summary>Pop-ups refused on the current page (Protection.cs), and the addresses that can still be opened.</summary>
+    public int PopupsBlocked { get; set; }
+    public List<string> BlockedPopups { get; } = new();
+    public void ClearPopups() { PopupsBlocked = 0; BlockedPopups.Clear(); }
     public string Title { get; set; } = "Tab nou";
     public string Url { get; set; } = "";
     public Image? Favicon { get; private set; }

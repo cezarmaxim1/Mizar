@@ -70,8 +70,9 @@ public class SettingsForm : Form
     readonly CheckBox ask = new() { Text = "Întreabă-mă unde salvez fiecare fișier", AutoSize = true };
     readonly CheckBox ads = new() { Text = "Blochează reclamele", AutoSize = true };
     readonly CheckBox trackers = new() { Text = "Blochează tracker-ele (Google Analytics, Facebook Pixel, Hotjar...)", AutoSize = true };
-    readonly CheckBox thirdParty = new() { Text = "Blochează cookie-urile third-party (urmărirea între site-uri)", AutoSize = true };
-    readonly CheckBox pw = new() { Text = "Oferă să salvez parolele și datele din formulare", AutoSize = true };
+    readonly CheckBox thirdParty = new() { Text = "Blochează cookie-urile third-party, în afară de Google și YouTube", AutoSize = true };
+    readonly CheckBox pw = new() { Text = "Oferă să salvez parolele", AutoSize = true };
+    readonly CheckBox forms = new() { Text = "Ține minte adrese, telefoane și alte date din formulare", AutoSize = true };
     readonly CheckBox bar = new() { Text = "Afișează bara de bookmark-uri", AutoSize = true };
     readonly CheckBox restore = new() { Text = "Redeschide tab-urile de data trecută", AutoSize = true };
     readonly CheckBox clearOnExit = new() { Text = "Șterge istoricul când închid Mizar", AutoSize = true };
@@ -87,7 +88,7 @@ public class SettingsForm : Form
 
     public SettingsForm(Settings settings, Func<CoreWebView2BrowsingDataKinds, Task> clear, Action importOpera, Action importChrome,
         Action manage, Action makeDefault, Func<Task> connectDrive, Func<Task> syncDrive, Action disconnectDrive, Action<string> openUrl,
-        Func<Task> checkUpdates, Func<Task<bool>> updateYouTube)
+        Func<Task> checkUpdates, Func<Task<bool>> updateYouTube, Func<Task<List<SitePermission>>> permissions)
     {
         s = settings;
         Text = "Setări";
@@ -117,6 +118,7 @@ public class SettingsForm : Form
         trackers.Checked = s.BlockTrackers;
         thirdParty.Checked = s.BlockThirdPartyCookies;
         pw.Checked = s.SavePasswords;
+        forms.Checked = s.SavesFormData;
         bar.Checked = s.ShowBookmarksBar;
         restore.Checked = s.RestoreSession;
         clearOnExit.Checked = s.ClearHistoryOnExit;
@@ -180,6 +182,17 @@ public class SettingsForm : Form
             AutoSize = true, MaximumSize = new Size(560, 0), Tag = "muted", Margin = new Padding(20, 0, 0, 6)
         });
         col.Controls.Add(pw);
+        col.Controls.Add(new Label
+        {
+            Text = "Dacă debifezi, nu se mai salvează parole noi, dar cele vechi se completează în continuare. Ca să dispară, apasă „Șterge parolele”.",
+            AutoSize = true, MaximumSize = new Size(560, 0), Tag = "muted", Margin = new Padding(20, 0, 0, 6)
+        });
+        col.Controls.Add(forms);
+        col.Controls.Add(new Label
+        {
+            Text = "Dacă debifezi, datele salvate nu mai sunt sugerate, dar rămân pe disc până le ștergi.",
+            AutoSize = true, MaximumSize = new Size(560, 0), Tag = "muted", Margin = new Padding(20, 0, 0, 6)
+        });
         col.Controls.Add(clearOnExit);
 
         async Task Clear(CoreWebView2BrowsingDataKinds kinds, string what)
@@ -192,8 +205,17 @@ public class SettingsForm : Form
         col.Controls.Add(Row(
             Ui.Btn("Golește cache-ul", async (_, _) => await Clear(CoreWebView2BrowsingDataKinds.DiskCache | CoreWebView2BrowsingDataKinds.CacheStorage, "cache-ul")),
             Ui.Btn("Șterge istoricul", async (_, _) => await Clear(CoreWebView2BrowsingDataKinds.BrowsingHistory | CoreWebView2BrowsingDataKinds.DownloadHistory, "istoricul")),
-            Ui.Btn("Șterge cookie-urile", async (_, _) => await Clear(CoreWebView2BrowsingDataKinds.Cookies | CoreWebView2BrowsingDataKinds.AllDomStorage, "cookie-urile (vei fi deconectat de pe toate site-urile)")),
-            Ui.Btn("Șterge parolele", async (_, _) => await Clear(CoreWebView2BrowsingDataKinds.PasswordAutosave | CoreWebView2BrowsingDataKinds.GeneralAutofill, "parolele salvate și datele din formulare"))));
+            Ui.Btn("Șterge cookie-urile", async (_, _) => await Clear(CoreWebView2BrowsingDataKinds.Cookies | CoreWebView2BrowsingDataKinds.AllDomStorage, "cookie-urile (vei fi deconectat de pe toate site-urile)"))));
+        col.Controls.Add(Row(
+            Ui.Btn("Șterge parolele", async (_, _) => await Clear(CoreWebView2BrowsingDataKinds.PasswordAutosave, "parolele salvate")),
+            Ui.Btn("Șterge datele din formulare", async (_, _) => await Clear(CoreWebView2BrowsingDataKinds.GeneralAutofill, "adresele și celelalte date din formulare")),
+            Ui.Btn("Permisiunile site-urilor...", async (_, _) =>
+            {
+                var items = await permissions();
+                if (IsDisposed) return;
+                using var d = new PermissionsDialog(items);
+                d.ShowDialog(this);
+            })));
 
         col.Controls.Add(Ui.Header("Aspect"));
         col.Controls.Add(Row(new Label { Text = "Tema site-urilor:", AutoSize = true, Margin = new Padding(0, 7, 8, 3) }, scheme));
@@ -341,6 +363,7 @@ public class SettingsForm : Form
         s.BlockThirdPartyCookies = thirdParty.Checked;
         s.WebColorScheme = Schemes[Math.Max(0, scheme.SelectedIndex)].key;
         s.SavePasswords = pw.Checked;
+        s.SaveFormData = forms.Checked;
         s.ShowBookmarksBar = bar.Checked;
         s.RestoreSession = restore.Checked;
         s.ClearHistoryOnExit = clearOnExit.Checked;

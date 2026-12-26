@@ -579,6 +579,9 @@ public partial class MainForm : Form
         zoomChip.Height = S(30);
         zoomChip.Margin = new Padding(0, 0, S(2), 0);
         zoomChip.FitWidth();
+        popupChip.Height = S(30);
+        popupChip.Margin = new Padding(0, 0, S(2), 0);
+        popupChip.FitWidth();
         privateChip.Height = S(30);
         privateChip.Margin = new Padding(S(6), 0, 0, 0);
         privateChip.FitWidth();
@@ -799,6 +802,11 @@ public partial class MainForm : Form
         zoomChip.Margin = new Padding(0, 0, S(2), 0);
         zoomChip.Visible = false;
         zoomChip.Click += (_, _) => ShowZoomMenu();
+        popupChip.Height = S(30);
+        popupChip.Anchor = AnchorStyles.None;
+        popupChip.Margin = new Padding(0, 0, S(2), 0);
+        popupChip.Visible = false;
+        popupChip.Click += (_, _) => ShowPopupMenu();
 
         // private windows show a "Privat" chip before the address box
         privateChip.Text = "Privat";
@@ -808,8 +816,8 @@ public partial class MainForm : Form
         privateChip.Visible = IsPrivate;
         tips.SetToolTip(privateChip, "Fereastră privată: fără istoric, iar cookie-urile și login-urile se șterg când o închizi");
 
-        nav.ColumnCount = 9;
-        for (int i = 0; i < 9; i++)
+        nav.ColumnCount = 10;
+        for (int i = 0; i < 10; i++)
             nav.ColumnStyles.Add(i == 5 ? new ColumnStyle(SizeType.Percent, 100) : new ColumnStyle(SizeType.AutoSize));
         nav.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         nav.Controls.Add(btnBack, 0, 0);
@@ -818,9 +826,10 @@ public partial class MainForm : Form
         nav.Controls.Add(btnHome, 3, 0);
         nav.Controls.Add(privateChip, 4, 0);
         nav.Controls.Add(addressBox, 5, 0);
-        nav.Controls.Add(zoomChip, 6, 0);
-        nav.Controls.Add(btnStar, 7, 0);
-        nav.Controls.Add(btnMenu, 8, 0);
+        nav.Controls.Add(popupChip, 6, 0);
+        nav.Controls.Add(zoomChip, 7, 0);
+        nav.Controls.Add(btnStar, 8, 0);
+        nav.Controls.Add(btnMenu, 9, 0);
     }
 
     readonly TextChip privateChip = new();
@@ -1581,7 +1590,11 @@ public partial class MainForm : Form
     {
         try
         {
-            envTask ??= CoreWebView2Environment.CreateAsync(null, AppPaths.WebData, EngineOptions());
+            if (envTask == null)
+            {
+                if (settings.BlockThirdPartyCookies) DiagLog.Write("cookie exceptions (Google): " + CookieExceptions.Apply());
+                envTask = CoreWebView2Environment.CreateAsync(null, AppPaths.WebData, EngineOptions());
+            }
             var env = await envTask;
             if (IsPrivate)
             {
@@ -1638,6 +1651,8 @@ public partial class MainForm : Form
         cw.NavigationStarting += (_, e) =>
         {
             tab.CertError = false;
+            tab.ClearPopups();
+            if (tab == active) UpdatePopupChip();
             CheckZoom(tab); // record a zoom change made just before leaving the page
             tab.IsLoading = true;
             tab.LoadStarted = DateTime.Now;
@@ -1654,16 +1669,18 @@ public partial class MainForm : Form
         };
         // Keyboard shortcuts pressed while a web page has focus are caught in the page
         // (WebView2 swallows some, e.g. Ctrl+H) and forwarded here.
-        _ = cw.AddScriptToExecuteOnDocumentCreatedAsync(ShortcutScript);
+        _ = cw.AddScriptToExecuteOnDocumentCreatedAsync(ShortcutScript.Replace("$TOKEN$", ShortcutToken));
         cw.WebMessageReceived += (_, e) =>
         {
             try
             {
                 using var doc = System.Text.Json.JsonDocument.Parse(e.WebMessageAsJson);
                 var m = doc.RootElement;
-                if (m.ValueKind == System.Text.Json.JsonValueKind.Object && m.TryGetProperty("mizarKey", out var key))
+                if (m.ValueKind == System.Text.Json.JsonValueKind.String)
                 {
-                    if (tab == active) RunShortcut(key.GetString() ?? "");
+                    var s = m.GetString() ?? "";
+                    var prefix = "mizarKey:" + ShortcutToken + ":";
+                    if (tab == active && s.StartsWith(prefix, StringComparison.Ordinal)) RunShortcut(s[prefix.Length..]);
                     return;
                 }
                 // only our own history page (top-level document on mizar.internal) may send commands
@@ -1679,6 +1696,7 @@ public partial class MainForm : Form
         cw.FaviconChanged += async (_, _) => await LoadFavicon(tab, cw);
         cw.NewWindowRequested += (_, e) =>
         {
+            if (BlockPopup(tab, e)) return;
             var d = e.GetDeferral();
             _ = CreateTab(null, true, e, d, tabs.IndexOf(tab) + 1);
         };
@@ -1794,7 +1812,7 @@ public partial class MainForm : Form
         ApplyColorScheme(cw);
         if (PageAdBlock) _ = ApplyPageAdBlock(cw);
         cw.Settings.IsPasswordAutosaveEnabled = settings.SavePasswords && !IsPrivate;
-        cw.Settings.IsGeneralAutofillEnabled = settings.SavePasswords && !IsPrivate;
+        cw.Settings.IsGeneralAutofillEnabled = settings.SavesFormData && !IsPrivate;
     }
 
     /// <summary>
@@ -2269,6 +2287,7 @@ public partial class MainForm : Form
                 cw = active!.Core!;
             }
         }
+        if (startArgs.Contains("--securitytest")) keys += await SecurityTest(cw);
         if (startArgs.Contains("--cookietest"))
         {
             await LogGoogleCookies("test");
@@ -2849,11 +2868,16 @@ public partial class MainForm : Form
         tips.SetToolTip(addressBox, tip);
     }
 
+    // The token must never reach page code, or any page could close tabs: only real key presses count
+    // (isTrusted), postMessage is taken before the page can replace it, the message is a plain string
+    // (an object could be read through a patched toJSON), and strict mode hides this function's source.
     const string ShortcutScript = """
 (() => {
-  if (window.top !== window) return;
+  'use strict';
+  if (window.top !== window || !window.chrome || !chrome.webview) return;
+  const post = chrome.webview.postMessage.bind(chrome.webview);
   addEventListener('keydown', e => {
-    if (!e.ctrlKey || e.altKey || e.metaKey) return;
+    if (!e.isTrusted || !e.ctrlKey || e.altKey || e.metaKey) return;
     const k = (e.key || '').toLowerCase();
     let c = null;
     if (e.shiftKey) c = { t: 'reopen', b: 'bar', o: 'bookmarks', n: 'private', tab: 'prevtab' }[k];
@@ -2861,7 +2885,7 @@ public partial class MainForm : Form
     else c = { h: 'history', t: 'newtab', n: 'newwindow', w: 'close', d: 'bookmark', l: 'address', j: 'downloads', tab: 'nexttab' }[k];
     if (!c) return;
     e.preventDefault(); e.stopImmediatePropagation();
-    window.chrome && chrome.webview && chrome.webview.postMessage({ mizarKey: c });
+    post('mizarKey:$TOKEN$:' + c);
   }, true);
 })();
 """;
@@ -2914,6 +2938,7 @@ public partial class MainForm : Form
         tips.SetToolTip(btnReload, loading ? "Oprește" : "Reîncarcă (F5)");
         UpdateStar();
         UpdateZoomChip();
+        UpdatePopupChip();
     }
 
     void UpdateStar()
@@ -3205,7 +3230,7 @@ public partial class MainForm : Form
     {
         using var f = new SettingsForm(settings, ClearData, ImportOpera, ImportChrome, OpenBookmarkManager, MakeDefaultBrowser,
             ConnectDriveAsync, () => SyncBookmarksAsync(silent: false), () => DriveSync.Disconnect(settings), url => _ = CreateTab(url),
-            () => CheckForUpdates(manual: true), UpdateYouTubeBlockNow);
+            () => CheckForUpdates(manual: true), UpdateYouTubeBlockNow, ListPermissions);
         if (f.ShowDialog(this) != DialogResult.OK) return;
         foreach (var t in tabs)
             if (t.Core != null) ApplySettings(t.Core);
